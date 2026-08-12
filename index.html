@@ -1,0 +1,3169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>水利数字孪生 - GIS板块</title>
+
+  <!-- Vue 3 CDN -->
+  <script src="https://cdn.bootcdn.net/ajax/libs/vue/3.4.21/vue.global.prod.js"></script>
+
+  <!-- 高德地图安全密钥配置 -->
+  <script>
+    window._AMapSecurityConfig = {
+      securityJsCode: '0a2f9095f8c4889b570b76cd01d72a05'
+    }
+  </script>
+
+  <!-- 高德地图 JS API -->
+  <script src="https://webapi.amap.com/maps?v=2.0&key=e6e72b052d375107e809c96e004e9131&plugin=AMap.Scale,AMap.ControlBar,AMap.Geolocation,AMap.MouseTool,AMap.AutoComplete,AMap.PlaceSearch,AMap.DistrictSearch"></script>
+
+  <!-- Three.js for 3D model generation -->
+  <script src="https://cdn.bootcdn.net/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- GLTFLoader 用于加载 shapezo 导出的 GLB 模型（r128 配套版本） -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body, #app { width: 100%; height: 100%; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+      color: #e8eef7; background: #0a1428; }
+    button { font-family: inherit; cursor: pointer; border: none; outline: none; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: rgba(64,158,255,0.5); border-radius: 3px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+
+    .map-wrapper { position: relative; width: 100%; height: 100%; }
+    .map-container { width: 100%; height: 100%; }
+
+    /* 加载/错误遮罩 */
+    .loading-mask, .error-mask {
+      position: absolute; inset: 0; z-index: 200;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 12px; background: rgba(10,20,40,0.95); color: #c8d6e8;
+    }
+    .loading-spinner { width: 40px; height: 40px;
+      border: 3px solid rgba(64,158,255,0.2); border-top-color: #409eff;
+      border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .error-title { font-size: 18px; color: #ff6b6b; }
+    .error-detail { font-size: 14px; color: #c8d6e8; text-align: center; }
+
+    /* 工具栏 - 固定在底部 */
+    .map-toolbar {
+      position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 100;
+      display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px;
+      background: rgba(10,20,40,0.9); backdrop-filter: blur(12px);
+      border: 1px solid rgba(64,158,255,0.4); border-radius: 10px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    }
+    .tool-btn {
+      padding: 5px 9px; background: rgba(64,158,255,0.15); color: #409eff;
+      border-radius: 6px; font-size: 12px; transition: all 0.2s;
+      display: flex; align-items: center; gap: 3px;
+      white-space: nowrap;
+    }
+    .tool-btn:hover { background: rgba(64,158,255,0.3); color: #fff; }
+    .tool-btn.active { background: #409eff; color: #fff; }
+    .tool-divider { width: 1px; background: rgba(64,158,255,0.3); margin: 0 3px; }
+
+    /* 要素面板 */
+    .element-panel {
+      position: absolute; top: 16px; right: 16px; z-index: 100; width: 280px;
+      max-height: calc(100vh - 100px); overflow: hidden;
+      background: rgba(10,20,40,0.9); backdrop-filter: blur(12px);
+      border: 1px solid rgba(64,158,255,0.4); border-radius: 12px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5); display: flex; flex-direction: column;
+    }
+    .panel-header {
+      padding: 12px 14px; background: rgba(64,158,255,0.15);
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid rgba(64,158,255,0.2);
+    }
+    .panel-title { font-size: 14px; font-weight: 600; color: #fff; }
+    .clear-btn {
+      padding: 4px 10px; background: rgba(229,57,53,0.2); color: #e53935;
+      border-radius: 4px; font-size: 11px;
+    }
+    .clear-btn:hover { background: rgba(229,57,53,0.4); }
+    .panel-body { padding: 10px 14px; overflow-y: auto; flex: 1; }
+    .section { margin-bottom: 12px; }
+    .section-title { font-size: 11px; color: rgba(180,200,230,0.6);
+      margin-bottom: 6px; text-transform: uppercase; letter-spacing: 1px; }
+    .element-item, .region-item {
+      padding: 8px 10px; background: rgba(64,158,255,0.08);
+      border-radius: 6px; margin-bottom: 4px; cursor: pointer;
+      display: flex; align-items: center; gap: 8px;
+      transition: all 0.2s;
+    }
+    .element-item:hover, .region-item:hover {
+      background: rgba(64,158,255,0.2);
+      transform: translateX(2px);
+    }
+    .el-icon { font-size: 16px; }
+    .el-info { flex: 1; min-width: 0; }
+    .el-name { font-size: 13px; color: #fff; }
+    .el-type { font-size: 11px; color: rgba(180,200,230,0.6); }
+    .el-arrow { color: rgba(180,200,230,0.4); font-size: 14px; }
+    .region-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .empty { padding: 12px; text-align: center; color: rgba(180,200,230,0.4);
+      font-size: 12px; }
+
+    /* 搜索框 */
+    .search-box {
+      position: absolute; top: 16px; left: 50%; transform: translateX(-50%);
+      z-index: 150; width: 340px;
+      background: rgba(10,20,40,0.95); backdrop-filter: blur(12px);
+      border: 1px solid rgba(64,158,255,0.4); border-radius: 10px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    }
+    .search-input-wrap {
+      display: flex; align-items: center; padding: 8px 12px; gap: 8px;
+    }
+    .search-icon { color: rgba(180,200,230,0.6); font-size: 14px; }
+    .search-input {
+      flex: 1; background: transparent; border: none; color: #fff;
+      font-size: 13px; outline: none; font-family: inherit;
+    }
+    .search-input::placeholder { color: rgba(180,200,230,0.4); }
+    .search-clear {
+      color: rgba(180,200,230,0.6); font-size: 14px; cursor: pointer;
+      padding: 0 4px;
+    }
+    .search-clear:hover { color: #fff; }
+    .search-dropdown {
+      max-height: 240px; overflow-y: auto; border-top: 1px solid rgba(64,158,255,0.2);
+    }
+    .search-empty, .search-loading {
+      padding: 12px; text-align: center; color: rgba(180,200,230,0.5);
+      font-size: 12px;
+    }
+    .search-item {
+      padding: 10px 14px; cursor: pointer; border-bottom: 1px solid rgba(255,255,255,0.05);
+      transition: background 0.15s;
+    }
+    .search-item:hover { background: rgba(64,158,255,0.15); }
+    .search-item-name { font-size: 13px; color: #fff; }
+    .search-item-addr { font-size: 11px; color: rgba(180,200,230,0.5); margin-top: 2px; }
+
+    /* 实时数据浮窗 */
+    .data-overlay {
+      position: absolute; left: 16px; bottom: 16px; z-index: 100;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .data-title { font-size: 12px; color: rgba(180,200,230,0.6);
+      margin-bottom: 4px; letter-spacing: 1px; }
+    .data-card {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 14px; min-width: 200px;
+      background: rgba(10,20,40,0.9); backdrop-filter: blur(12px);
+      border: 1px solid rgba(64,158,255,0.3); border-radius: 10px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+    }
+    .data-icon { font-size: 18px; }
+    .data-content { flex: 1; }
+    .data-name { font-size: 11px; color: rgba(180,200,230,0.7); }
+    .data-value { font-size: 16px; font-weight: 700; color: #409eff; }
+    .data-unit { font-size: 11px; color: rgba(180,200,230,0.6); margin-left: 3px; }
+    .data-status { width: 8px; height: 8px; border-radius: 50%; }
+    .data-status.normal { background: #43a047; box-shadow: 0 0 6px #43a047; }
+    .data-status.warn { background: #fb8c00; box-shadow: 0 0 6px #fb8c00; }
+    .data-status.danger { background: #e53935; box-shadow: 0 0 6px #e53935; }
+
+    /* 绘制提示 */
+    .draw-tip { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 100;
+      padding: 8px 18px; background: rgba(64,158,255,0.9); color: #fff; font-size: 13px;
+      border-radius: 20px; box-shadow: 0 2px 12px rgba(64,158,255,0.4); }
+
+    /* 高德地图标记自定义 */
+    .amap-marker-custom { width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
+      background: rgba(10,20,40,0.85); border: 2px solid #409eff; border-radius: 50% 50% 50% 0;
+      transform: rotate(-45deg); font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.4); }
+    .amap-marker-custom > * { transform: rotate(45deg); }
+    .amap-marker-label-text { display: inline-block; padding: 2px 8px;
+      background: rgba(10,20,40,0.85); color: #fff; font-size: 12px; border-radius: 4px; white-space: nowrap; }
+
+    /* 信息窗自定义 */
+    .info-window { padding: 4px 4px 8px; min-width: 160px; }
+    .iw-title { font-size: 14px; font-weight: 600; color: #1a2a4a; margin-bottom: 6px;
+      padding-bottom: 6px; border-bottom: 1px solid #eee; }
+    .iw-row { display: flex; justify-content: space-between; font-size: 12px; color: #555; line-height: 1.8; }
+    .iw-row b { color: #1a2a4a; }
+
+    /* 框选节点样式 */
+    .select-node {
+      width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
+      background: #fff; border: 3px solid #43a047; border-radius: 50%;
+      cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+      transform: translate(-50%, -50%);
+      font-size: 10px; font-weight: 700; color: #43a047;
+      transition: all 0.15s;
+    }
+    .select-node:hover { transform: translate(-50%, -50%) scale(1.3); background: #43a047; color: #fff; }
+    .select-node.first {
+      background: #ff9800; border-color: #ff9800; color: #fff;
+      width: 24px; height: 24px;
+    }
+    .select-node.first:hover { background: #f57c00; }
+    .select-node-label {
+      position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+      margin-top: 4px; font-size: 10px; color: #fff; white-space: nowrap;
+      background: rgba(0,0,0,0.7); padding: 2px 6px; border-radius: 3px;
+    }
+
+    /* 自定义绘制提示 */
+    .select-tip {
+      position: absolute; top: 60px; left: 50%; transform: translateX(-50%); z-index: 100;
+      padding: 10px 20px; background: rgba(67,160,71,0.95); color: #fff;
+      border-radius: 20px; font-size: 13px; box-shadow: 0 4px 20px rgba(67,160,71,0.4);
+      display: flex; align-items: center; gap: 12px;
+    }
+    .select-tip button {
+      padding: 4px 10px; background: rgba(255,255,255,0.2); color: #fff;
+      border-radius: 12px; font-size: 12px;
+    }
+    .select-tip button:hover { background: rgba(255,255,255,0.3); }
+
+    /* 3D模型视图 */
+    .model-viewer-overlay {
+      position: fixed; inset: 0; z-index: 1000;
+      background: rgba(0,0,0,0.95);
+      display: flex; flex-direction: column;
+    }
+    .model-viewer-header {
+      padding: 12px 20px; background: rgba(10,20,40,0.9);
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid rgba(64,158,255,0.3);
+    }
+    .model-viewer-title { font-size: 16px; color: #fff; font-weight: 600; }
+    .model-close-btn {
+      padding: 6px 14px; background: rgba(229,57,53,0.2); color: #e53935;
+      border-radius: 6px; font-size: 13px;
+    }
+    .model-close-btn:hover { background: rgba(229,57,53,0.4); }
+    .model-viewer-body { flex: 1; position: relative; }
+    .model-canvas-container { width: 100%; height: 100%; }
+    .model-loading {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 16px;
+    }
+    .model-loading .loading-spinner { width: 60px; height: 60px; border-width: 4px; }
+    .model-info-panel {
+      position: absolute; right: 20px; top: 20px; width: 260px;
+      background: rgba(10,20,40,0.9); backdrop-filter: blur(12px);
+      border: 1px solid rgba(64,158,255,0.3); border-radius: 10px;
+      padding: 14px; color: #fff;
+    }
+    .model-info-title { font-size: 14px; font-weight: 600; margin-bottom: 10px;
+      padding-bottom: 8px; border-bottom: 1px solid rgba(64,158,255,0.2); }
+    .model-stat-row { display: flex; justify-content: space-between; margin-bottom: 6px;
+      font-size: 12px; }
+    .model-stat-row b { color: #409eff; }
+    .model-controls {
+      position: absolute; left: 20px; bottom: 20px;
+      display: flex; gap: 8px;
+    }
+    .model-ctrl-btn {
+      padding: 8px 14px; background: rgba(10,20,40,0.9); color: #409eff;
+      border: 1px solid rgba(64,158,255,0.3); border-radius: 8px;
+      font-size: 12px; transition: all 0.2s;
+    }
+    .model-ctrl-btn:hover { background: rgba(64,158,255,0.2); color: #fff; }
+
+    /* 框选区域提示 */
+    .selection-info {
+      position: absolute; right: 20px; bottom: 80px; z-index: 100;
+      padding: 10px 14px; background: rgba(10,20,40,0.9); backdrop-filter: blur(12px);
+      border: 1px solid rgba(67,160,71,0.4); border-radius: 10px;
+      font-size: 12px; color: #fff;
+    }
+    .selection-info b { color: #43a047; }
+
+    /* 新要素类型样式 */
+    .element-filter {
+      display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px;
+    }
+    .filter-chip {
+      padding: 3px 8px; background: rgba(64,158,255,0.1); color: rgba(180,200,230,0.8);
+      border-radius: 12px; font-size: 11px; cursor: pointer; transition: all 0.2s;
+    }
+    .filter-chip.active { background: #409eff; color: #fff; }
+    .filter-chip:hover { background: rgba(64,158,255,0.3); }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="map-wrapper">
+      <!-- 地图容器 -->
+      <div ref="mapEl" class="map-container"></div>
+
+      <!-- 加载提示 -->
+      <div v-if="loading" class="loading-mask">
+        <div class="loading-spinner"></div>
+        <div>地图加载中...</div>
+      </div>
+
+      <!-- 错误提示 -->
+      <div v-if="error" class="error-mask">
+        <div class="error-title">⚠️ 地图加载失败</div>
+        <div class="error-detail">{{ errorMsg }}</div>
+        <div class="error-hint">请检查网络连接，或确认高德地图Key是否有效</div>
+      </div>
+
+      <!-- 搜索框 -->
+      <div v-if="!loading && !error" class="search-box" @click.stop>
+        <div class="search-input-wrap">
+          <span class="search-icon">🔍</span>
+          <input type="text" class="search-input" placeholder="搜索地点、地址、POI..."
+            v-model="searchKeyword" @input="onSearchInput" @keyup.enter="onSearchEnter"
+            ref="searchInputEl" />
+          <span v-if="searchKeyword" class="search-clear" @click="clearSearch">✕</span>
+        </div>
+        <div v-if="searchFocused && searchKeyword" class="search-dropdown">
+          <div v-if="searchLoading" class="search-empty">搜索中...</div>
+          <div v-else-if="!searchResults.length" class="search-empty">无结果</div>
+          <div v-for="poi in searchResults" :key="poi.id" class="search-item"
+            @click="onSelectPoi(poi)">
+            <div class="search-item-name">{{ poi.name }}</div>
+            <div class="search-item-addr">{{ poi.address }}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 工具栏 -->
+      <div v-if="!loading && !error" class="map-toolbar">
+        <button class="tool-btn" :class="{ active: currentLayer === 'satellite' }"
+          v-for="(cfg, key) in layerTypes" :key="key"
+          :title="cfg.name" @click="changeLayer(key)">
+          {{ cfg.icon }} {{ cfg.name }}
+        </button>
+        <div class="tool-divider"></div>
+        <button class="tool-btn" title="绘制多边形区域"
+          @click="toggleDraw(drawMode === 'polygon' ? null : 'polygon')">
+          ⬡ 多边形
+        </button>
+        <button class="tool-btn" title="绘制圆形区域"
+          @click="toggleDraw(drawMode === 'circle' ? null : 'circle')">
+          ⚪ 圆形
+        </button>
+        <button class="tool-btn" title="绘制河道"
+          @click="toggleDraw(drawMode === 'polyline' ? null : 'polyline')">
+          〰️ 河道
+        </button>
+        <div class="tool-divider"></div>
+        <button class="tool-btn" :class="{ active: selectMode }" title="框选区域生成模型"
+          @click="toggleSelectMode">
+          🔲 框选
+        </button>
+        <div class="tool-divider"></div>
+        <button class="tool-btn" title="导入 shapezo 导出的 GLB 模型"
+          @click="triggerImportGLB">
+          📁 导入GLB
+        </button>
+        <input ref="glbFileInput" type="file" accept=".glb,.gltf"
+          style="display:none" @change="importGLBFile($event)" />
+        <div class="tool-divider"></div>
+        <button class="tool-btn" title="精准定位到当前位置" @click="handleLocate">
+          📍 定位
+        </button>
+        <button class="tool-btn" title="复位到默认视角" @click="resetView">
+          🔄 复位
+        </button>
+      </div>
+
+      <!-- 要素面板 -->
+      <div v-if="!loading && !error" class="element-panel">
+        <div class="panel-header">
+          <span class="panel-title">水利设施</span>
+          <button class="clear-btn" title="清除全部绘制" @click="clearAll">清除</button>
+        </div>
+        <div class="panel-body">
+          <div class="section">
+            <div class="section-title">设施列表</div>
+            <div v-for="el in elements" :key="el.id" class="element-item" @click="focusElement(el)">
+              <span class="el-icon">{{ typeConfig(el.type).icon }}</span>
+              <div class="el-info">
+                <div class="el-name">{{ el.name }}</div>
+                <div class="el-type">{{ typeConfig(el.type).name }}</div>
+              </div>
+              <span class="el-arrow">›</span>
+            </div>
+            <div v-if="!elements.length" class="empty">暂无设施</div>
+          </div>
+          <div class="section">
+            <div class="section-title">区域范围</div>
+            <div v-for="region in allRegions" :key="region.id" class="region-item" @click="focusElement(region)">
+              <span class="region-dot" :style="{ background: region.color }"></span>
+              <div class="el-info">
+                <div class="el-name">{{ region.name }}</div>
+                <div class="el-type" v-if="region.info">{{ Object.values(region.info).join(' · ') }}</div>
+              </div>
+            </div>
+            <div v-if="!allRegions.length" class="empty">使用工具栏绘制区域</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 实时数据浮窗 -->
+      <div v-if="!loading && !error && realtimeData.length" class="data-overlay">
+        <div class="data-title">实时监测</div>
+        <div class="data-card" v-for="item in realtimeData" :key="item.id">
+          <span class="data-icon">{{ item.icon }}</span>
+          <div class="data-content">
+            <div class="data-name">{{ item.name }}</div>
+            <div class="data-value">{{ item.value }}<span class="data-unit">{{ item.unit }}</span></div>
+          </div>
+          <span class="data-status" :class="item.status"></span>
+        </div>
+      </div>
+
+      <!-- 绘制提示 -->
+      <div v-if="drawMode" class="draw-tip">鼠标{{ drawTipText }}，双击或右键结束</div>
+
+      <!-- 框选模式提示 -->
+      <div v-if="selectMode" class="select-tip">
+        <span>🔲 框选模式：点击添加点（已添加 {{ selectPoints.length }} 个点）</span>
+        <button v-if="selectPoints.length >= 3" @click="finishSelect">✓ 完成</button>
+        <button @click="cancelSelect">✕ 取消</button>
+      </div>
+
+      <!-- 框选区域信息 -->
+      <div v-if="selectedArea && !modelViewerOpen" class="selection-info">
+        已框选区域：<b>{{ selectedArea.width.toFixed(2) }}km × {{ selectedArea.height.toFixed(2) }}km</b>
+        （包含 <b>{{ selectedArea.elementCount }}</b> 个要素）
+        <button style="margin-left:8px;padding:6px 14px;background:linear-gradient(135deg,#ff9800,#ff5722);color:#fff;border-radius:6px;font-size:12px;font-weight:600;box-shadow:0 2px 8px rgba(255,87,34,0.4);"
+          @click="goToShapezo">🏗️ shapezo精细建模（推荐）</button>
+        <button style="margin-left:4px;padding:4px 10px;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);border-radius:4px;font-size:11px;"
+          @click="generate3DModel">⚡ 本地生成（粗糙）</button>
+        <button style="margin-left:4px;padding:4px 10px;background:rgba(255,255,255,0.1);color:#fff;border-radius:4px;font-size:11px;"
+          @click="cancelSelect">清除</button>
+      </div>
+
+      <!-- 3D模型查看器 -->
+      <div v-if="modelViewerOpen" class="model-viewer-overlay">
+        <div class="model-viewer-header">
+          <span class="model-viewer-title">🏗️ 三维地理模型 - {{ modelInfo.name }}</span>
+          <button class="model-close-btn" @click="closeModelViewer">✕ 关闭</button>
+        </div>
+        <div class="model-viewer-body">
+          <div ref="modelCanvasContainer" class="model-canvas-container"></div>
+          <div v-if="modelGenerating" class="model-loading">
+            <div class="loading-spinner"></div>
+            <div style="color:#fff;font-size:16px;">{{ modelInfo.name || '正在生成三维模型...' }}</div>
+            <div style="color:rgba(180,200,230,0.6);font-size:13px;">正在分析地形、建筑、水系等地理要素，请稍候</div>
+          </div>
+          <div class="model-info-panel" v-if="!modelGenerating">
+            <div class="model-info-title">📊 区域统计</div>
+            <div class="model-stat-row"><span>区域面积</span><b>{{ modelInfo.area }} km²</b></div>
+            <div class="model-stat-row"><span>建筑数量</span><b>{{ modelInfo.buildingCount }} 栋</b></div>
+            <div class="model-stat-row"><span>道路长度</span><b>{{ modelInfo.roadLength }} km</b></div>
+            <div class="model-stat-row"><span>水体面积</span><b>{{ modelInfo.waterArea }} km²</b></div>
+            <div class="model-stat-row"><span>桥梁数量</span><b>{{ modelInfo.bridgeCount }} 座</b></div>
+            <div class="model-stat-row"><span>要素总数</span><b>{{ modelInfo.totalElements }} 个</b></div>
+            <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(64,158,255,0.2);">
+              <div style="font-size:11px;color:rgba(180,200,230,0.6);margin-bottom:6px;">地理要素明细</div>
+              <div v-for="(count, type) in modelInfo.typeCounts" :key="type" class="model-stat-row">
+                <span>{{ getTypeName(type) }}</span><b>{{ count }}</b>
+              </div>
+            </div>
+          </div>
+          <div class="model-controls" v-if="!modelGenerating">
+            <button class="model-ctrl-btn" @click="setModelView('top')">⬇️ 俯视</button>
+            <button class="model-ctrl-btn" @click="setModelView('perspective')">🔄 立体</button>
+            <button class="model-ctrl-btn" @click="toggleWireframe">📐 线框</button>
+            <button class="model-ctrl-btn" @click="exportModel">💾 导出</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const { createApp, ref, reactive, computed, onMounted, nextTick } = Vue
+
+    // ============ 配置数据 ============
+    const DEFAULT_VIEW = {
+      center: [102.832891, 24.880095],
+      zoom: 11, pitch: 45, rotation: 0
+    }
+    const LAYER_TYPES = {
+      satellite: { name: '卫星图', icon: '🛰️' },
+      vector: { name: '矢量图', icon: '🗺️' },
+      hybrid: { name: '混合图', icon: '🌐' }
+    }
+    const ELEMENT_TYPES = {
+      reservoir: { name: '水库', icon: '🏞️', color: '#1e88e5' },
+      river: { name: '河道', icon: '🌊', color: '#26a69a' },
+      basin: { name: '流域', icon: '🏔️', color: '#00acc1' },
+      bridge: { name: '桥梁', icon: '🌉', color: '#8d6e63' },
+      pumpStation: { name: '泵站', icon: '⚙️', color: '#fb8c00' },
+      waterLevelStation: { name: '水位站', icon: '📏', color: '#43a047' },
+      rainStation: { name: '雨情站', icon: '🌧️', color: '#5e35b1' },
+      gate: { name: '闸门', icon: '🚪', color: '#e53935' }
+    }
+    const SAMPLE_ELEMENTS = [
+      { id: 'res-001', type: 'reservoir', name: '松华坝水库', position: [102.8467, 25.1331], info: { '库容': '2.19亿m³', '正常蓄水位': '1965.5m' } },
+      { id: 'res-002', type: 'reservoir', name: '云龙水库', position: [102.5633, 25.3833], info: { '库容': '4.84亿m³', '正常蓄水位': '2080.0m' } },
+      { id: 'river-001', type: 'river', name: '盘龙江', path: [[102.7231,25.2531],[102.8012,25.1012],[102.8329,24.9801],[102.8701,24.8801]], info: { '河长': '46.4km', '流域面积': '847km²' } },
+      { id: 'basin-001', type: 'basin', name: '滇池流域', path: [[102.5961,25.0581],[102.8261,25.0581],[102.8261,24.7581],[102.5961,24.7581]], info: { '面积': '2920km²', '主要河流': '盘龙江、海埂河' } },
+      { id: 'basin-002', type: 'basin', name: '松华坝流域', path: [[102.7931,25.1831],[102.9067,25.1831],[102.9067,25.0831],[102.7931,25.0831]], info: { '面积': '629km²', '功能': '饮用水源地' } },
+      { id: 'bridge-001', type: 'bridge', name: '盘龙江大桥', position: [102.8329, 24.9801], info: { '长度': '320m', '类型': '斜拉桥', '建成': '2015年' } },
+      { id: 'bridge-002', type: 'bridge', name: '海埂大桥', position: [102.6731, 24.9531], info: { '长度': '180m', '类型': '梁桥', '建成': '2012年' } },
+      { id: 'bridge-003', type: 'bridge', name: '草海大桥', position: [102.6531, 24.9701], info: { '长度': '256m', '类型': '拱桥', '建成': '2018年' } },
+      { id: 'pump-001', type: 'pumpStation', name: '海埂泵站', position: [102.6731, 24.9531], info: { '装机容量': '4×800kW' } },
+      { id: 'water-001', type: 'waterLevelStation', name: '滇池水位站', position: [102.6651, 24.9081], info: { '当前水位': '1886.5m', '警戒水位': '1887.5m' } },
+      { id: 'rain-001', type: 'rainStation', name: '呈贡雨情站', position: [102.8014, 24.8901], info: { '今日降雨': '12.3mm' } },
+      { id: 'gate-001', type: 'gate', name: '草海闸门', position: [102.6531, 24.9701], info: { '开度': '1.2m', '状态': '运行中' } }
+    ]
+    const SAMPLE_REGIONS = [
+      { id: 'region-001', name: '松华坝水源保护区', path: [[102.7931,25.1831],[102.9067,25.1831],[102.9067,25.0831],[102.7931,25.0831]], color: '#1e88e5', info: { '面积': '629km²', '级别': '一级保护区' } },
+      { id: 'region-002', name: '滇池流域', path: [[102.5961,25.0081],[102.7961,25.0081],[102.7961,24.8081],[102.5961,24.8081]], color: '#26a69a', info: { '面积': '2920km²', '级别': '重点治理区' } }
+    ]
+
+    createApp({
+      setup() {
+        const mapEl = ref(null)
+        const loading = ref(true)
+        const error = ref(null)
+        const currentLayer = ref('satellite')
+        const drawMode = ref(null)
+        const elements = ref([...SAMPLE_ELEMENTS])
+        const drawnRegions = reactive([])
+        const realtimeData = ref([
+          { id: 'r1', icon: '📏', name: '滇池水位', value: '1886.5', unit: 'm', status: 'normal' },
+          { id: 'r2', icon: '🌧️', name: '今日降雨', value: '12.3', unit: 'mm', status: 'normal' },
+          { id: 'r3', icon: '🌊', name: '盘龙江流量', value: '8.6', unit: 'm³/s', status: 'warn' },
+          { id: 'r4', icon: '⚙️', name: '海埂泵站', value: '运行中', unit: '', status: 'normal' }
+        ])
+        const searchKeyword = ref('')
+        const searchResults = ref([])
+        const searchFocused = ref(false)
+        const searchLoading = ref(false)
+        const searchInputEl = ref(null)
+
+        // 框选模式相关
+        const selectMode = ref(false)
+        const selectPoints = ref([])  // [{lng, lat}, ...]
+        const selectedArea = ref(null)
+        const modelViewerOpen = ref(false)
+        const modelGenerating = ref(false)
+        const modelCanvasContainer = ref(null)
+        const modelInfo = ref({})
+        const glbFileInput = ref(null)  // GLB 文件上传 input
+
+        let map = null
+        let mouseTool = null
+        let infoWindow = null
+        let markers = []
+        let polylines = []
+        let polygons = []
+        let timer = null
+        let currentLayers = []
+        let drawnOverlays = []
+        let autoComplete = null
+        let placeSearch = null
+        let searchMarker = null
+        let searchTimer = null
+
+        // 框选相关变量
+        let selectNodeMarkers = []  // 节点标记
+        let selectLine = null  // 预览线
+        let selectPolygon = null  // 最终多边形
+        let selectListener = null  // 点击监听器
+        let contextMenuListener = null  // 右键监听器
+
+        // Three.js 相关
+        let scene = null
+        let camera = null
+        let renderer = null
+        let modelObjects = []
+        let animationId = null
+        let isWireframe = false
+        let currentViewMode = 'perspective'
+        let orbitControls = {
+          isDragging: false,
+          prevMouse: { x: 0, y: 0 },
+          rotation: { x: 0.5, y: 0 },
+          zoom: 1
+        }
+
+        const layerTypes = LAYER_TYPES
+        const allRegions = computed(() => [...SAMPLE_REGIONS, ...drawnRegions])
+        const errorMsg = computed(() => error.value?.message || String(error.value || ''))
+        const drawTipText = computed(() => {
+          const m = { polygon: '点击绘制区域边界', circle: '拖动绘制圆形', polyline: '点击绘制河道走向' }
+          return m[drawMode.value] || ''
+        })
+
+        function typeConfig(type) {
+          return ELEMENT_TYPES[type] || { name: type, icon: '📌', color: '#888' }
+        }
+
+        function getTypeName(type) {
+          return ELEMENT_TYPES[type]?.name || type
+        }
+
+        // ============ 框选模式（自定义实现） ============
+        function toggleSelectMode() {
+          if (selectMode.value) {
+            cancelSelect()
+            return
+          }
+          // 先关闭其他绘制模式
+          if (drawMode.value) {
+            toggleDraw(null)
+          }
+          selectMode.value = true
+          selectPoints.value = []
+          selectedArea.value = null
+          clearSelectGraphics()
+
+          map.setDefaultCursor('crosshair')
+
+          // 监听地图点击
+          selectListener = (e) => {
+            const lnglat = e.lnglat
+            addSelectPoint(lnglat.lng, lnglat.lat)
+          }
+          map.on('click', selectListener)
+
+          // 监听右键结束
+          contextMenuListener = (e) => {
+            e.preventDefault()
+            if (selectPoints.value.length >= 3) {
+              finishSelect()
+            } else {
+              cancelSelect()
+            }
+          }
+          map.on('rightclick', contextMenuListener)
+
+          // 禁用地图拖拽
+          map.setStatus({ dragEnable: false })
+        }
+
+        function addSelectPoint(lng, lat) {
+          // 直接添加点，不做吸附判断
+          selectPoints.value.push({ lng, lat })
+          renderSelectNodes()
+          updateSelectLine()
+        }
+
+        function renderSelectNodes() {
+          // 清除旧的节点标记
+          selectNodeMarkers.forEach(m => { try { map.remove(m) } catch(e) {} })
+          selectNodeMarkers = []
+
+          // 创建新的节点标记
+          selectPoints.value.forEach((point, index) => {
+            const isFirst = index === 0
+            const marker = new AMap.Marker({
+              position: [point.lng, point.lat],
+              content: '<div class="select-node' + (isFirst ? ' first' : '') + '">' + (index + 1) + '</div>',
+              offset: new AMap.Pixel(-10, -10),
+              zIndex: 200
+            })
+            marker.on('click', (e) => {
+              e.stopPropagation()
+              if (index === 0 && selectPoints.value.length >= 3) {
+                finishSelect()
+              }
+            })
+            map.add(marker)
+            selectNodeMarkers.push(marker)
+          })
+        }
+
+        function updateSelectLine() {
+          // 清除旧的线
+          if (selectLine) { try { map.remove(selectLine) } catch(e) {} }
+
+          if (selectPoints.value.length >= 2) {
+            const path = selectPoints.value.map(p => [p.lng, p.lat])
+            selectLine = new AMap.Polyline({
+              path: path,
+              strokeColor: '#43a047',
+              strokeWeight: 3,
+              strokeOpacity: 0.9,
+              strokeStyle: 'dashed',
+              zIndex: 150
+            })
+            map.add(selectLine)
+          }
+        }
+
+        function finishSelect() {
+          if (selectPoints.value.length < 3) {
+            alert('至少需要选择 3 个点才能形成区域')
+            return
+          }
+
+          // 创建多边形
+          if (selectPolygon) { try { map.remove(selectPolygon) } catch(e) {} }
+          const path = selectPoints.value.map(p => [p.lng, p.lat])
+          selectPolygon = new AMap.Polygon({
+            path: path,
+            strokeColor: '#43a047',
+            strokeWeight: 2,
+            strokeOpacity: 0.9,
+            fillColor: '#43a047',
+            fillOpacity: 0.2
+          })
+          map.add(selectPolygon)
+
+          // 计算边界
+          const lngs = selectPoints.value.map(p => p.lng)
+          const lats = selectPoints.value.map(p => p.lat)
+          const swLng = Math.min(...lngs)
+          const neLng = Math.max(...lngs)
+          const swLat = Math.min(...lats)
+          const neLat = Math.max(...lats)
+          const bounds = [[swLng, swLat], [neLng, neLat]]
+
+          const width = Math.abs(neLng - swLng) * 111 * Math.cos((swLat + neLat) / 2 * Math.PI / 180)
+          const height = Math.abs(neLat - swLat) * 111
+          const elementsInArea = countElementsInArea(bounds)
+
+          selectedArea.value = {
+            bounds: bounds,
+            path: path,
+            width: width,
+            height: height,
+            elementCount: elementsInArea
+          }
+
+          // 移除临时节点和线
+          selectNodeMarkers.forEach(m => { try { map.remove(m) } catch(e) {} })
+          selectNodeMarkers = []
+          if (selectLine) { try { map.remove(selectLine) } catch(e) {} selectLine = null }
+
+          // 移除监听器
+          if (selectListener) { map.off('click', selectListener); selectListener = null }
+          if (contextMenuListener) { map.off('rightclick', contextMenuListener); contextMenuListener = null }
+
+          map.setDefaultCursor('default')
+          map.setStatus({ dragEnable: true })
+          selectMode.value = false
+        }
+
+        function cancelSelect() {
+          selectMode.value = false
+          selectPoints.value = []
+          selectedArea.value = null
+          clearSelectGraphics()
+
+          if (selectListener) { map.off('click', selectListener); selectListener = null }
+          if (contextMenuListener) { map.off('rightclick', contextMenuListener); contextMenuListener = null }
+
+          map.setDefaultCursor('default')
+          map.setStatus({ dragEnable: true })
+        }
+
+        function clearSelectGraphics() {
+          selectNodeMarkers.forEach(m => { try { map.remove(m) } catch(e) {} })
+          selectNodeMarkers = []
+          if (selectLine) { try { map.remove(selectLine) } catch(e) {} selectLine = null }
+          if (selectPolygon) { try { map.remove(selectPolygon) } catch(e) {} selectPolygon = null }
+        }
+
+        function countElementsInArea(bounds) {
+          const [[swLng, swLat], [neLng, neLat]] = bounds
+          let count = 0
+          SAMPLE_ELEMENTS.forEach(el => {
+            if (el.position) {
+              if (el.position[0] >= swLng && el.position[0] <= neLng &&
+                  el.position[1] >= swLat && el.position[1] <= neLat) {
+                count++
+              }
+            } else if (el.path) {
+              const centerLng = el.path.reduce((sum, p) => sum + p[0], 0) / el.path.length
+              const centerLat = el.path.reduce((sum, p) => sum + p[1], 0) / el.path.length
+              if (centerLng >= swLng && centerLng <= neLng &&
+                  centerLat >= swLat && centerLat <= neLat) {
+                count++
+              }
+            }
+          })
+          return count
+        }
+
+        // ============ 三维模型生成 ============
+        async function generate3DModel() {
+          if (!selectedArea.value) return
+          modelViewerOpen.value = true
+          modelGenerating.value = true
+          modelInfo.value = { name: '准备中...' }
+
+          await new Promise(resolve => setTimeout(resolve, 500))
+
+          try {
+            init3DScene()
+            modelInfo.value = { name: '获取地图数据...' }
+            await renderModel()
+          } catch (err) {
+            console.error('生成模型失败:', err)
+            modelInfo.value = { name: '生成失败: ' + (err.message || err).substring(0, 50) }
+          }
+
+          modelGenerating.value = false
+        }
+
+        // ============ 导入 shapezo 导出的 GLB 模型 ============
+        // 跳转到 shapezo 官网，在那边框选同一区域生成精细模型后导出 GLB
+        // 关键改进：用高德逆地理编码获取框选区域所在的城市名/区县名，
+        // 指导用户在 shapezo 的"搜索区域"里输入该城市名快速定位
+        async function goToShapezo() {
+          if (!selectedArea.value) return
+          const bounds = selectedArea.value.bounds  // [[swLng, swLat], [neLng, neLat]]
+          if (!bounds) return
+          const centerLng = (bounds[0][0] + bounds[1][0]) / 2
+          const centerLat = (bounds[0][1] + bounds[1][1]) / 2
+
+          modelInfo.value = {
+            name: '正在获取框选区域城市名...',
+            area: '计算中', buildingCount: 0, roadLength: 0, waterArea: 0,
+            bridgeCount: 0, totalElements: 0, typeCounts: {}
+          }
+
+          // 用高德逆地理编码获取城市和区县
+          let cityName = ''
+          let districtName = ''
+          try {
+            const rgeocode = await new Promise((resolve) => {
+              AMap.plugin('AMap.Geocoder', () => {
+                const geocoder = new AMap.Geocoder()
+                geocoder.getAddress([centerLng, centerLat], (status, result) => {
+                  if (status === 'complete' && result.info === 'OK') {
+                    resolve(result.regeocode || null)
+                  } else {
+                    resolve(null)
+                  }
+                })
+              })
+            })
+            if (rgeocode && rgeocode.addressComponent) {
+              const ac = rgeocode.addressComponent
+              cityName = ac.city || ac.province || ''
+              districtName = ac.district || ''
+              // 直辖市（北京/上海/天津/重庆）city 为空，用 province
+              if (!cityName && ac.province) {
+                cityName = ac.province.replace(/市$/, '')
+              }
+            }
+          } catch (e) {
+            console.warn('逆地理编码失败:', e)
+          }
+
+          // shapezo 支持搜索"城市名"或"区县名"，优先用区县（更精确）
+          const searchName = districtName || cityName
+          console.log('框选区域城市:', cityName, '区县:', districtName, '→ shapezo搜索:', searchName)
+
+          // 直接打开 shapezo 的 app 页面（跳过首页介绍）
+          const url = 'https://shapezo.gisbox.com.cn/app/'
+          window.open(url, '_blank')
+
+          modelInfo.value = {
+            name: '已打开 shapezo，请在搜索框输入: ' + searchName,
+            area: '城市: ' + cityName + (districtName ? ' / ' + districtName : ''),
+            buildingCount: 0, roadLength: 0, waterArea: 0,
+            bridgeCount: 0, totalElements: 0, typeCounts: {}
+          }
+
+          // 提示用户下一步操作（明确告知搜索什么城市名）
+          setTimeout(() => {
+            const coordStr = '经度 ' + centerLng.toFixed(4) + ', 纬度 ' + centerLat.toFixed(4)
+            const locationStr = searchName ? ('城市: ' + cityName + (districtName && districtName !== cityName ? ' / 区县: ' + districtName : '')) : coordStr
+            alert(
+              'shapezo 已在新标签页打开。\n\n' +
+              '你框选的区域位于：\n' + locationStr + '\n（坐标: ' + coordStr + '）\n\n' +
+              '操作步骤：\n' +
+              '1. 在 shapezo 网站登录/注册（首次需要）\n' +
+              '2. 点击「创建项目」\n' +
+              '3. 在「搜索区域」输入框输入: ' + (searchName || '框选区域所在城市名') + '\n' +
+              '4. 在搜索结果里点击对应的城市/区县按钮，地图会自动定位\n' +
+              '5. 放大地图到框选区域位置（参考坐标 ' + coordStr + '）\n' +
+              '6. 左键单击绘制框选区域（和你在这里框选的相同区域）\n' +
+              '7. 点击「立即生成」等待建模完成\n' +
+              '8. 点击「导出模型」下载 GLB 文件\n' +
+              '9. 回到本页面，点击底部工具栏「📁 导入GLB」按钮\n' +
+              '10. 选择刚下载的 GLB 文件即可查看精细模型'
+            )
+          }, 500)
+        }
+        // 触发隐藏的 file input 点击
+        function triggerImportGLB() {
+          if (!glbFileInput.value) return
+          glbFileInput.value.value = ''  // 清空，允许重复选同一文件
+          glbFileInput.value.click()
+        }
+
+        // 读取并加载 GLB/GLTF 文件到3D场景
+        async function importGLBFile(event) {
+          const file = event.target.files && event.target.files[0]
+          if (!file) return
+
+          // 打开3D查看器
+          modelViewerOpen.value = true
+          modelGenerating.value = true
+          modelInfo.value = { name: '正在加载 GLB: ' + file.name }
+
+          await new Promise(resolve => setTimeout(resolve, 300))
+
+          try {
+            // 检查 GLTFLoader 是否已加载
+            if (typeof THREE.GLTFLoader === 'undefined') {
+              throw new Error('GLTFLoader 未加载，请检查网络')
+            }
+
+            init3DScene()
+
+            const reader = new FileReader()
+            const arrayBuffer = await new Promise((resolve, reject) => {
+              reader.onload = e => resolve(e.target.result)
+              reader.onerror = e => reject(new Error('文件读取失败'))
+              reader.readAsArrayBuffer(file)
+            })
+
+            const loader = new THREE.GLTFLoader()
+            const gltf = await new Promise((resolve, reject) => {
+              loader.parse(arrayBuffer, '', resolve, reject)
+            })
+
+            const model = gltf.scene
+
+            // 自动缩放和居中：把模型放到场景中央，缩放到合适大小
+            const box = new THREE.Box3().setFromObject(model)
+            const size = box.getSize(new THREE.Vector3())
+            const center = box.getCenter(new THREE.Vector3())
+
+            // 目标尺寸：和场景宽度匹配（最大边缩放到 300 单位）
+            const maxDim = Math.max(size.x, size.y, size.z)
+            const targetSize = 300
+            const scale = maxDim > 0 ? targetSize / maxDim : 1
+            model.scale.setScalar(scale)
+
+            // 重新计算包围盒（缩放后），把模型移到原点，底部贴地
+            const scaledBox = new THREE.Box3().setFromObject(model)
+            const scaledCenter = scaledBox.getCenter(new THREE.Vector3())
+            model.position.x -= scaledCenter.x
+            model.position.z -= scaledCenter.z
+            model.position.y -= scaledBox.min.y  // 底部贴地（y=0）
+
+            // 开启阴影
+            model.traverse(obj => {
+              if (obj.isMesh) {
+                obj.castShadow = true
+                obj.receiveShadow = true
+              }
+            })
+
+            scene.add(model)
+            modelObjects.push(model)
+
+            // 添加环境光 + 方向光（GLB 模型需要灯光才能看到）
+            const ambient = new THREE.AmbientLight(0xffffff, 0.6)
+            scene.add(ambient)
+            modelObjects.push(ambient)
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.9)
+            dirLight.position.set(150, 300, 150)
+            dirLight.castShadow = true
+            dirLight.shadow.mapSize.set(2048, 2048)
+            dirLight.shadow.camera.left = -200
+            dirLight.shadow.camera.right = 200
+            dirLight.shadow.camera.top = 200
+            dirLight.shadow.camera.bottom = -200
+            scene.add(dirLight)
+            modelObjects.push(dirLight)
+
+            // 地面接收阴影
+            const groundGeo = new THREE.PlaneGeometry(800, 800)
+            groundGeo.rotateX(-Math.PI / 2)
+            const groundMat = new THREE.ShadowMaterial({ opacity: 0.3 })
+            const ground = new THREE.Mesh(groundGeo, groundMat)
+            ground.receiveShadow = true
+            scene.add(ground)
+            modelObjects.push(ground)
+
+            // 相机自动对准模型
+            if (camera) {
+              camera.position.set(targetSize * 0.8, targetSize * 0.7, targetSize * 0.8)
+              camera.lookAt(0, targetSize * 0.2, 0)
+            }
+
+            // 统计信息
+            let meshCount = 0
+            model.traverse(o => { if (o.isMesh) meshCount++ })
+            modelInfo.value = {
+              name: 'GLB 模型: ' + file.name,
+              area: 'shapezo 导入',
+              buildingCount: meshCount,
+              roadLength: 0,
+              waterArea: 0,
+              bridgeCount: 0,
+              totalElements: meshCount,
+              typeCounts: { 'GLB Mesh': meshCount }
+            }
+            console.log('GLB 模型加载成功:', file.name, 'Mesh 数:', meshCount, '尺寸:', size)
+
+          } catch (err) {
+            console.error('GLB 加载失败:', err)
+            modelInfo.value = { name: 'GLB 加载失败: ' + (err.message || err).substring(0, 80) }
+          }
+
+          modelGenerating.value = false
+        }
+
+        function init3DScene() {
+          if (!modelCanvasContainer.value) return
+          const container = modelCanvasContainer.value
+
+          scene = new THREE.Scene()
+          scene.background = new THREE.Color(0x0a1428)
+          scene.fog = new THREE.FogExp2(0x0a1428, 0.001)
+
+          const width = container.clientWidth
+          const height = container.clientHeight
+          camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 5000)
+          camera.position.set(0, 200, 300)
+          camera.lookAt(0, 0, 0)
+
+          renderer = new THREE.WebGLRenderer({ antialias: true })
+          renderer.setSize(width, height)
+          renderer.setPixelRatio(window.devicePixelRatio)
+          renderer.shadowMap.enabled = true
+          renderer.shadowMap.type = THREE.PCFSoftShadowMap
+          container.appendChild(renderer.domElement)
+
+          setup3DControls()
+          animate3D()
+          window.addEventListener('resize', onWindowResize3D)
+        }
+
+        function setup3DControls() {
+          const canvas = renderer.domElement
+          canvas.addEventListener('mousedown', (e) => {
+            orbitControls.isDragging = true
+            orbitControls.prevMouse = { x: e.clientX, y: e.clientY }
+          })
+          canvas.addEventListener('mousemove', (e) => {
+            if (!orbitControls.isDragging) return
+            const dx = e.clientX - orbitControls.prevMouse.x
+            const dy = e.clientY - orbitControls.prevMouse.y
+            orbitControls.rotation.y += dx * 0.005
+            orbitControls.rotation.x += dy * 0.005
+            orbitControls.rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, orbitControls.rotation.x))
+            orbitControls.prevMouse = { x: e.clientX, y: e.clientY }
+            updateCamera3D()
+          })
+          canvas.addEventListener('mouseup', () => { orbitControls.isDragging = false })
+          canvas.addEventListener('wheel', (e) => {
+            e.preventDefault()
+            orbitControls.zoom *= e.deltaY > 0 ? 1.1 : 0.9
+            orbitControls.zoom = Math.max(0.3, Math.min(5, orbitControls.zoom))
+            updateCamera3D()
+          })
+        }
+
+        function updateCamera3D() {
+          const distance = 300 * orbitControls.zoom
+          camera.position.x = distance * Math.cos(orbitControls.rotation.x) * Math.sin(orbitControls.rotation.y)
+          camera.position.y = distance * Math.sin(orbitControls.rotation.x)
+          camera.position.z = distance * Math.cos(orbitControls.rotation.x) * Math.cos(orbitControls.rotation.y)
+          camera.lookAt(0, 0, 0)
+        }
+
+        function animate3D() {
+          animationId = requestAnimationFrame(animate3D)
+          modelObjects.forEach(obj => {
+            if (obj.userData.animate) {
+              obj.userData.animate(obj)
+            }
+          })
+          renderer.render(scene, camera)
+        }
+
+        function onWindowResize3D() {
+          if (!modelCanvasContainer.value) return
+          const width = modelCanvasContainer.value.clientWidth
+          const height = modelCanvasContainer.value.clientHeight
+          camera.aspect = width / height
+          camera.updateProjectionMatrix()
+          renderer.setSize(width, height)
+        }
+
+        async function renderModel() {
+          const bounds = selectedArea.value.bounds
+          const [[swLng, swLat], [neLng, neLat]] = bounds
+
+          modelObjects.forEach(obj => scene.remove(obj))
+          modelObjects = []
+
+          const SCALE = 300  // 场景最大边长度（单位）
+
+          modelInfo.value = { name: '截取地图...', area: '计算中', buildingCount: 0, roadLength: 0, waterArea: 0, bridgeCount: 0, totalElements: 0, typeCounts: {} }
+
+          // 计算真实地理尺寸和比例
+          const centerLat = (swLat + neLat) / 2
+          const realWidthMeters = (neLng - swLng) * 111000 * Math.cos(centerLat * Math.PI / 180)
+          const realHeightMeters = (neLat - swLat) * 111000
+          const aspectRatio = realWidthMeters / realHeightMeters
+          // 地形平面与框选区域等比（不是正方形）
+          const sceneWidth = aspectRatio >= 1 ? SCALE : SCALE * aspectRatio
+          const sceneHeight = aspectRatio >= 1 ? SCALE / aspectRatio : SCALE
+          const metersPerUnit = Math.max(realWidthMeters, realHeightMeters) / SCALE
+          // 兼容旧代码里 sceneSize 的引用
+          const sceneSize = SCALE
+          console.log('区域真实尺寸(米):', realWidthMeters, 'x', realHeightMeters,
+                      '场景尺寸(单位):', sceneWidth, 'x', sceneHeight, '比例:', metersPerUnit, '米/单位')
+
+          // 坐标转换函数：经纬度 → 模型坐标（带范围验证）
+          function toModelPos(lng, lat) {
+            if (neLng === swLng || neLat === swLat) return null
+            const x = (lng - swLng) / (neLng - swLng) * sceneWidth - sceneWidth / 2
+            const z = -((lat - swLat) / (neLat - swLat) * sceneHeight - sceneHeight / 2)
+            // 验证结果合理性：允许超出范围 50%（OSM数据可能稍微超出框选）
+            if (Math.abs(x) > sceneWidth * 1.5 || Math.abs(z) > sceneHeight * 1.5) return null
+            return { x: x, z: z }
+          }
+
+          // 过滤多边形点：移除超出范围的点，返回null表示全部无效
+          function filterPoints(coords) {
+            if (!coords || coords.length < 2) return null
+            const pts = coords.map(c => toModelPos(c[0], c[1])).filter(p => p !== null)
+            if (pts.length < 2) return null
+            for (const p of pts) {
+              if (typeof p.x !== 'number' || typeof p.z !== 'number' || isNaN(p.x) || isNaN(p.z) || !isFinite(p.x) || !isFinite(p.z)) {
+                return null
+              }
+            }
+            if (pts.length < coords.length * 0.3) return null
+            return pts
+          }
+
+          // 1. 获取真实地图视图作为3D底图（精准对应框选区域4个角）
+          // 关键改进：临时切换到矢量模式（带3D建筑白模）+ 缩放到框选区域 + 俯视角，截取后恢复
+          let mapTexture = null
+
+          // 保存当前地图状态（截取后恢复）
+          const savedCenter = map.getCenter()
+          const savedZoom = map.getZoom()
+          const savedPitch = map.getPitch()
+          const savedRotation = map.getRotation()
+          const savedLayer = currentLayer.value
+
+          try {
+            // 临时切换到矢量模式（显示3D建筑白模）
+            if (savedLayer !== 'vector') {
+              setLayer('vector')
+            }
+            // 缩放到框选区域中心，zoom 调到合适级别让建筑白模显示
+            const centerLng = (swLng + neLng) / 2
+            const centerLat = (swLat + neLat) / 2
+            const areaWidthKm = selectedArea.value.width
+            // 根据区域大小选择 zoom（区域越小 zoom 越大，建筑越清晰）
+            const targetZoom = areaWidthKm < 0.3 ? 18 : areaWidthKm < 0.8 ? 17 : areaWidthKm < 2 ? 16 : areaWidthKm < 5 ? 14 : 12
+            map.setZoomAndCenter(targetZoom, [centerLng, centerLat])
+            // 俯视角让建筑白模有立体感（但太俯会遮挡，用 30 度平衡）
+            map.setPitch(30)
+            map.setRotation(0)
+
+            // 等待地图和3D建筑加载
+            modelInfo.value = { name: '截取高精度地图（含3D建筑）...', area: '计算中', buildingCount: 0, roadLength: 0, waterArea: 0, bridgeCount: 0, totalElements: 0, typeCounts: {} }
+            await new Promise(r => setTimeout(r, 1500))
+
+            const mapContainer = map.getContainer()
+            const allCanvases = mapContainer.querySelectorAll('canvas')
+            console.log('地图Canvas数量:', allCanvases.length, '当前zoom:', map.getZoom())
+
+            // 用高德 API 把框选区域 4 个角 → 屏幕像素
+            const nwPx = map.lngLatToContainer([swLng, neLat])  // 左上
+            const nePx = map.lngLatToContainer([neLng, neLat])  // 右上
+            const swPx = map.lngLatToContainer([swLng, swLat])  // 左下
+            const sePx = map.lngLatToContainer([neLng, swLat])  // 右下
+            console.log('框选4角屏幕坐标:', { nwPx, nePx, swPx, sePx })
+
+            // 轴对齐包围盒（AABB），加上 2px 安全余量
+            const cropX = Math.max(0, Math.floor(Math.min(nwPx.x, swPx.x)) - 2)
+            const cropY = Math.max(0, Math.floor(Math.min(nwPx.y, nePx.y)) - 2)
+            const cropW = Math.ceil(Math.max(nePx.x, sePx.x) - Math.min(nwPx.x, swPx.x) + 4)
+            const cropH = Math.ceil(Math.max(swPx.y, sePx.y) - Math.min(nwPx.y, nePx.y) + 4)
+
+            if (cropW > 20 && cropH > 20 && allCanvases.length > 0) {
+              // 最终纹理分辨率（与裁剪区域同比例）
+              const texScale = Math.min(3, 2048 / Math.max(cropW, cropH))
+              const texW = Math.max(64, Math.round(cropW * texScale))
+              const texH = Math.max(64, Math.round(cropH * texScale))
+              const tempCanvas = document.createElement('canvas')
+              tempCanvas.width = texW
+              tempCanvas.height = texH
+              const ctx = tempCanvas.getContext('2d')
+
+              let success = false
+              const dpr = window.devicePixelRatio || 1
+              // 遍历所有 canvas 图层（矢量底图 + 3D建筑白模 + 道路 + POI标注 是不同canvas叠加）
+              for (let ci = 0; ci < allCanvases.length; ci++) {
+                const srcCanvas = allCanvases[ci]
+                if (srcCanvas.width < 10 || srcCanvas.height < 10) continue
+                try {
+                  const sx = Math.max(0, cropX * dpr)
+                  const sy = Math.max(0, cropY * dpr)
+                  const sW = Math.min(srcCanvas.width - sx, cropW * dpr)
+                  const sH = Math.min(srcCanvas.height - sy, cropH * dpr)
+                  if (sW > 10 && sH > 10) {
+                    ctx.drawImage(srcCanvas, sx, sy, sW, sH, 0, 0, texW, texH)
+                    success = true
+                  }
+                } catch (e) {
+                  console.warn('截取单个Canvas失败:', ci, e)
+                }
+              }
+
+              if (success) {
+                console.log('成功精准截取框选区域地图(含3D建筑):', cropW, 'x', cropH, 'px → 纹理', texW, 'x', texH)
+                mapTexture = new THREE.CanvasTexture(tempCanvas)
+                mapTexture.wrapS = THREE.ClampToEdgeWrapping
+                mapTexture.wrapT = THREE.ClampToEdgeWrapping
+                mapTexture.minFilter = THREE.LinearMipMapLinearFilter
+                mapTexture.magFilter = THREE.LinearFilter
+                mapTexture.colorSpace = THREE.SRGBColorSpace || ''
+              }
+            }
+          } catch (err) {
+            console.warn('地图精准截取失败:', err)
+          } finally {
+            // 恢复地图原始状态
+            try {
+              if (savedLayer !== 'vector') setLayer(savedLayer)
+              map.setZoomAndCenter(savedZoom, [savedCenter.getLng(), savedCenter.getLat()])
+              map.setPitch(savedPitch)
+              map.setRotation(savedRotation)
+            } catch (e) { console.warn('恢复地图状态失败:', e) }
+          }
+
+          // 兜底: 不画任何随机图案，只用简单深灰
+          if (!mapTexture) {
+            console.warn('地图底图加载失败，使用纯色底图')
+            const tempCanvas = document.createElement('canvas')
+            tempCanvas.width = 32
+            tempCanvas.height = 32
+            const ctx = tempCanvas.getContext('2d')
+            ctx.fillStyle = '#2c3e50'
+            ctx.fillRect(0, 0, 32, 32)
+            mapTexture = new THREE.CanvasTexture(tempCanvas)
+            mapTexture.wrapS = THREE.ClampToEdgeWrapping
+            mapTexture.wrapT = THREE.ClampToEdgeWrapping
+          }
+
+          // 应用纹理到地面（矩形 Plane，和框选区域等比）
+          const terrainGeometry = new THREE.PlaneGeometry(sceneWidth, sceneHeight)
+          terrainGeometry.rotateX(-Math.PI / 2)
+          const terrainMaterial = new THREE.MeshBasicMaterial({ map: mapTexture })
+          const terrain = new THREE.Mesh(terrainGeometry, terrainMaterial)
+          scene.add(terrain)
+          modelObjects.push(terrain)
+
+          // 框选区域轮廓描边（红色虚线），让用户知道模型范围
+          const outlinePts = [
+            new THREE.Vector3(-sceneWidth/2, 0.02, -sceneHeight/2),
+            new THREE.Vector3( sceneWidth/2, 0.02, -sceneHeight/2),
+            new THREE.Vector3( sceneWidth/2, 0.02,  sceneHeight/2),
+            new THREE.Vector3(-sceneWidth/2, 0.02,  sceneHeight/2),
+            new THREE.Vector3(-sceneWidth/2, 0.02, -sceneHeight/2)
+          ]
+          const outlineGeo = new THREE.BufferGeometry().setFromPoints(outlinePts)
+          const outlineMat = new THREE.LineBasicMaterial({ color: 0xff4444, linewidth: 2 })
+          const outline = new THREE.Line(outlineGeo, outlineMat)
+          scene.add(outline)
+          modelObjects.push(outline)
+
+          // 2. 获取框选区域真实地理数据（OpenStreetMap Overpass API）
+          modelInfo.value = { name: '识别框选区域建筑...', area: '计算中', buildingCount: 0, roadLength: 0, waterArea: 0, bridgeCount: 0, totalElements: 0, typeCounts: {} }
+
+          let buildingCount = 0
+          let bridgeCount = 0
+          let roadLenMeters = 0
+          let waterAreaSqm = 0
+
+          let osmData = { buildings: [], roads: [], waters: [], bridges: [] }
+          try {
+            osmData = await fetchOSMData(swLng, swLat, neLng, neLat)
+            console.log('OSM原始数据:', {
+              buildings: osmData.buildings.length,
+              roads: osmData.roads.length,
+              waters: osmData.waters.length,
+              bridges: osmData.bridges.length
+            })
+          } catch (err) {
+            console.warn('OSM数据获取失败:', err)
+          }
+
+          // 3. 生成真实水体（最底层）
+          if (osmData.waters.length > 0) {
+            modelInfo.value = { name: `生成 ${osmData.waters.length} 个水体...`, area: '计算中', buildingCount: 0, roadLength: 0, waterArea: 0, bridgeCount: 0, totalElements: 0, typeCounts: {} }
+            osmData.waters.forEach(w => {
+              const pts = filterPoints(w.coords)
+              if (!pts) return
+              createWaterFromPolygon(pts)
+              // 估算面积（鞋带公式近似）
+              let area = 0
+              for (let i = 0; i < pts.length - 1; i++) {
+                area += pts[i].x * pts[i + 1].z - pts[i + 1].x * pts[i].z
+              }
+              area = Math.abs(area) / 2
+              waterAreaSqm += area * metersPerUnit * metersPerUnit
+            })
+          }
+
+          // 4. 生成真实道路
+          if (osmData.roads.length > 0) {
+            modelInfo.value = { name: `生成 ${osmData.roads.length} 条道路...`, area: '计算中', buildingCount: 0, roadLength: 0, waterArea: (waterAreaSqm / 1e6).toFixed(2), bridgeCount: 0, totalElements: 0, typeCounts: {} }
+            osmData.roads.forEach(r => {
+              const pts = filterPoints(r.coords)
+              if (!pts) return
+              createRoadFromLine(pts, r.tags, sceneWidth, sceneHeight)
+              // 计算道路真实长度
+              for (let i = 0; i < pts.length - 1; i++) {
+                const dx = pts[i + 1].x - pts[i].x, dz = pts[i + 1].z - pts[i].z
+                roadLenMeters += Math.sqrt(dx * dx + dz * dz) * metersPerUnit
+              }
+            })
+          }
+
+          // 5. 生成真实桥梁
+          osmData.bridges.forEach(b => {
+            const pts = filterPoints(b.coords)
+            if (!pts) return
+            createBridgeFromLine(pts, b.tags, sceneWidth, sceneHeight)
+            bridgeCount++
+          })
+
+          // 6. 生成真实建筑物（基于真实轮廓拉伸成3D）
+          if (osmData.buildings.length > 0) {
+            modelInfo.value = { name: `生成 ${osmData.buildings.length} 栋真实建筑...`, area: '计算中', buildingCount: 0, roadLength: (roadLenMeters / 1000).toFixed(1), waterArea: (waterAreaSqm / 1e6).toFixed(2), bridgeCount: bridgeCount, totalElements: 0, typeCounts: {} }
+            const validBuildings = osmData.buildings.filter(b => filterPoints(b.coords) !== null)
+            console.log('有效建筑(经坐标过滤):', validBuildings.length, '/', osmData.buildings.length)
+            validBuildings.forEach((b, i) => {
+              const pts = filterPoints(b.coords)
+              if (!pts) return
+              createBuildingFromPolygon(pts, b.tags)
+              buildingCount++
+              if (i % 20 === 0) {
+                modelInfo.value = { name: `生成真实建筑 ${i + 1}/${validBuildings.length}...`, area: '计算中', buildingCount: buildingCount, roadLength: (roadLenMeters / 1000).toFixed(1), waterArea: (waterAreaSqm / 1e6).toFixed(2), bridgeCount: bridgeCount, totalElements: 0, typeCounts: {} }
+              }
+            })
+          }
+
+          // 7. 高德POI补充建筑（不管OSM有没有数据，都搜POI增加建筑密度）
+          // OSM 中国数据稀疏，POI 能补充大量真实位置的建筑
+          {
+            console.log('补充高德POI建筑...')
+            modelInfo.value = { name: '搜索高德POI建筑...', area: '计算中', buildingCount: buildingCount, roadLength: (roadLenMeters / 1000).toFixed(1), waterArea: (waterAreaSqm / 1e6).toFixed(2), bridgeCount: bridgeCount, totalElements: 0, typeCounts: {} }
+
+            try {
+              if (typeof AMap !== 'undefined' && AMap.PlaceSearch) {
+                // 按类型分别搜索（每个类型最多50个，合计能搜到几百个POI）
+                const searchTypes = [
+                  { keyword: '商务住宅', fakeBuilding: 'commercial', size: 10, height: 25 },
+                  { keyword: '住宿服务', fakeBuilding: 'commercial', size: 9, height: 30 },
+                  { keyword: '科教文化服务', fakeBuilding: 'school', size: 12, height: 18 },
+                  { keyword: '医疗保健服务', fakeBuilding: 'hospital', size: 10, height: 20 },
+                  { keyword: '政府机关及社会团体', fakeBuilding: 'government', size: 10, height: 18 },
+                  { keyword: '商业贸易', fakeBuilding: 'commercial', size: 8, height: 15 },
+                  { keyword: '生活服务', fakeBuilding: 'residential', size: 7, height: 10 },
+                  { keyword: '餐饮服务', fakeBuilding: 'residential', size: 7, height: 8 }
+                ]
+                const centerLng = (swLng + neLng) / 2
+                const centerLat = (swLat + neLat) / 2
+                // 半径：根据框选区域对角线长度
+                const diagMeters = Math.sqrt(realWidthMeters * realWidthMeters + realHeightMeters * realHeightMeters) / 2
+                const radius = Math.min(50000, Math.max(500, diagMeters))
+
+                const allPois = []
+                for (const st of searchTypes) {
+                  try {
+                    const ps = new AMap.PlaceSearch({ pageSize: 50, pageIndex: 1 })
+                    const result = await new Promise((resolve) => {
+                      ps.searchNearBy(st.keyword, [centerLng, centerLat], radius, (status, res) => {
+                        if (status === 'complete') resolve(res.poiList?.pois || [])
+                        else resolve([])
+                      })
+                    })
+                    // 标注类型并收集
+                    result.forEach(p => {
+                      p._fakeBuilding = st.fakeBuilding
+                      p._fakeSize = st.size
+                      p._fakeHeight = st.height
+                    })
+                    allPois.push(...result)
+                  } catch (_) {}
+                }
+
+                // 去重（同一坐标可能被多种类型搜到）
+                const seen = new Set()
+                const uniquePois = allPois.filter(p => {
+                  if (!p.location) return false
+                  const key = p.location.lng.toFixed(5) + ',' + p.location.lat.toFixed(5)
+                  if (seen.has(key)) return false
+                  seen.add(key)
+                  return true
+                })
+
+                console.log('高德POI搜索结果(去重后):', uniquePois.length, '个')
+                modelInfo.value = { name: `生成 ${uniquePois.length} 个POI建筑...`, area: '计算中', buildingCount: buildingCount, roadLength: (roadLenMeters / 1000).toFixed(1), waterArea: (waterAreaSqm / 1e6).toFixed(2), bridgeCount: bridgeCount, totalElements: 0, typeCounts: {} }
+
+                uniquePois.forEach((poi, i) => {
+                  const lng = poi.location.lng
+                  const lat = poi.location.lat
+                  const pos = toModelPos(lng, lat)
+                  if (!pos) return
+
+                  // 检查是否在框选区域内（searchNearBy 可能返回区域外的）
+                  if (lng < swLng || lng > neLng || lat < swLat || lat > neLat) return
+
+                  const fakeTags = { building: poi._fakeBuilding, height: String(poi._fakeHeight) }
+                  const halfS = poi._fakeSize / 2
+                  const polyPts = [
+                    { x: pos.x - halfS, z: pos.z - halfS },
+                    { x: pos.x + halfS, z: pos.z - halfS },
+                    { x: pos.x + halfS, z: pos.z + halfS },
+                    { x: pos.x - halfS, z: pos.z + halfS }
+                  ]
+                  createBuildingFromPolygon(polyPts, fakeTags)
+                  buildingCount++
+
+                  if (i % 20 === 0) {
+                    modelInfo.value = { name: `生成POI建筑 ${i + 1}/${uniquePois.length}...`, area: '计算中', buildingCount: buildingCount, roadLength: (roadLenMeters / 1000).toFixed(1), waterArea: (waterAreaSqm / 1e6).toFixed(2), bridgeCount: bridgeCount, totalElements: 0, typeCounts: {} }
+                  }
+                })
+              }
+            } catch (err) {
+              console.warn('高德POI搜索失败:', err)
+            }
+          }
+
+          // 8. 网格线
+          const gridHelper = new THREE.GridHelper(Math.max(sceneWidth, sceneHeight) * 1.2, 20, 0x409eff, 0x1a3a5a)
+          gridHelper.position.y = 0.2
+          scene.add(gridHelper)
+          modelObjects.push(gridHelper)
+
+          // 9. 场景灯光
+          scene.add(new THREE.AmbientLight(0xffffff, 0.6))
+          const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8)
+          directionalLight.position.set(50, 100, 50)
+          directionalLight.castShadow = true
+          scene.add(directionalLight)
+
+          // 统计信息（真实单位）
+          const areaKm2 = (realWidthMeters * realHeightMeters) / 1e6
+          modelInfo.value = {
+            name: '框选区域',
+            area: areaKm2.toFixed(2),
+            buildingCount: buildingCount,
+            roadLength: (roadLenMeters / 1000).toFixed(2),
+            waterArea: (waterAreaSqm / 1e6).toFixed(3),
+            bridgeCount: bridgeCount,
+            totalElements: buildingCount + bridgeCount,
+            typeCounts: {}
+          }
+          console.log('模型生成完成:', modelInfo.value)
+        }
+
+        // 创建一个建筑（支持多种形状）
+        function createBuilding(x, z, w, d, h, color, shape = 'box') {
+          const group = new THREE.Group()
+          group.position.set(x, 0, z)
+          
+          let geometry
+          const material = new THREE.MeshPhongMaterial({
+            color: color,
+            shininess: 30,
+            specular: 0x444444,
+            transparent: true,
+            opacity: 0.9
+          })
+
+          switch (shape) {
+            case 'cylinder':
+              // 圆柱形建筑
+              const radius = Math.min(w, d) / 2
+              geometry = new THREE.CylinderGeometry(radius, radius, h, 16)
+              const cylBuilding = new THREE.Mesh(geometry, material)
+              cylBuilding.position.y = h / 2
+              group.add(cylBuilding)
+              addWindowsToBuilding(group, radius * 2, h, 'cylinder')
+              break
+
+            case 'lshape':
+              // L形建筑
+              const lpart1 = new THREE.Mesh(new THREE.BoxGeometry(w * 0.6, h, d), material)
+              lpart1.position.set(0, h / 2, 0)
+              group.add(lpart1)
+              const lpart2 = new THREE.Mesh(new THREE.BoxGeometry(w * 0.4, h * 0.7, d * 0.5), material)
+              lpart2.position.set(w * 0.1, h * 0.35, d * 0.25)
+              group.add(lpart2)
+              break
+
+            case 'ushape':
+              // U形建筑（围合式）
+              const upart1 = new THREE.Mesh(new THREE.BoxGeometry(w, h, d * 0.3), material)
+              upart1.position.set(0, h / 2, -d * 0.35)
+              group.add(upart1)
+              const upart2 = new THREE.Mesh(new THREE.BoxGeometry(w * 0.3, h, d), material)
+              upart2.position.set(-w * 0.35, h / 2, 0)
+              group.add(upart2)
+              const upart3 = new THREE.Mesh(new THREE.BoxGeometry(w * 0.3, h, d), material)
+              upart3.position.set(w * 0.35, h / 2, 0)
+              group.add(upart3)
+              break
+
+            case 'octagon':
+              // 八边形建筑
+              const octRadius = Math.min(w, d) / 2
+              geometry = new THREE.CylinderGeometry(octRadius, octRadius, h, 8)
+              const octBuilding = new THREE.Mesh(geometry, material)
+              octBuilding.position.y = h / 2
+              group.add(octBuilding)
+              break
+
+            case 'stepped':
+              // 阶梯形建筑（退台式）
+              const steps = 3
+              for (let i = 0; i < steps; i++) {
+                const stepW = w * (1 - i * 0.2)
+                const stepD = d * (1 - i * 0.2)
+                const stepH = h / steps * 1.2
+                const step = new THREE.Mesh(new THREE.BoxGeometry(stepW, stepH, stepD), material)
+                step.position.y = stepH / 2 + i * stepH * 0.8
+                group.add(step)
+              }
+              break
+
+            case 'curved':
+              // 弧形建筑
+              const curveShape = new THREE.Shape()
+              const curveRadius = Math.min(w, d) / 2
+              curveShape.moveTo(-curveRadius, -curveRadius)
+              curveShape.lineTo(curveRadius, -curveRadius)
+              curveShape.absarc(0, 0, curveRadius, 0, Math.PI, true)
+              curveShape.lineTo(-curveRadius, -curveRadius)
+              const extrudeSettings = { depth: d * 0.6, bevelEnabled: false }
+              geometry = new THREE.ExtrudeGeometry(curveShape, extrudeSettings)
+              geometry.rotateY(Math.PI)
+              const curveBuilding = new THREE.Mesh(geometry, material)
+              curveBuilding.position.y = h / 2
+              curveBuilding.scale.set(1, h / d, 1)
+              group.add(curveBuilding)
+              break
+
+            default: // 'box' 或其他
+              // 标准矩形建筑
+              geometry = new THREE.BoxGeometry(w, h, d)
+              const boxBuilding = new THREE.Mesh(geometry, material)
+              boxBuilding.position.y = h / 2
+              boxBuilding.castShadow = true
+              boxBuilding.receiveShadow = true
+              group.add(boxBuilding)
+              // 添加窗户
+              addWindowsToBuilding(group, w, h, 'box')
+              break
+          }
+
+          scene.add(group)
+          modelObjects.push(group)
+          return group
+        }
+
+        // 给建筑添加窗户效果
+        function addWindowsToBuilding(group, width, height, type) {
+          const windowMaterial = new THREE.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0.6 })
+          const windowRows = Math.floor(height / 3)
+          const windowCols = Math.max(2, Math.floor(width / 3))
+          
+          if (type === 'box') {
+            for (let row = 0; row < windowRows; row++) {
+              for (let col = 0; col < windowCols; col++) {
+                if (Math.random() > 0.3) continue // 随机跳过一些窗户
+                const winGeo = new THREE.PlaneGeometry(1.5, 2)
+                const win = new THREE.Mesh(winGeo, windowMaterial)
+                win.position.set(
+                  -width / 2 + (col + 0.5) * (width / windowCols),
+                  -height / 2 + (row + 0.5) * (height / windowRows),
+                  width / 2 + 0.01
+                )
+                group.add(win)
+                
+                // 背面也加窗户
+                const winBack = win.clone()
+                winBack.position.z = -width / 2 - 0.01
+                group.add(winBack)
+              }
+            }
+          } else if (type === 'cylinder') {
+            for (let row = 0; row < windowRows; row++) {
+              for (let col = 0; col < 12; col++) {
+                if (Math.random() > 0.3) continue
+                const winGeo = new THREE.PlaneGeometry(1.2, 1.8)
+                const win = new THREE.Mesh(winGeo, windowMaterial)
+                const angle = (col / 12) * Math.PI * 2
+                const r = width / 2 + 0.01
+                win.position.set(
+                  Math.cos(angle) * r,
+                  -height / 2 + (row + 0.5) * (height / windowRows),
+                  Math.sin(angle) * r
+                )
+                win.lookAt(0, win.position.y, 0)
+                group.add(win)
+              }
+            }
+          }
+        }
+
+        // 创建长跨度桥梁
+        function createBridge(x, z, length, width = 20) {
+          const group = new THREE.Group()
+          group.position.set(x, 0, z)
+          
+          const bridgeMaterial = new THREE.MeshPhongMaterial({
+            color: 0x616161,
+            shininess: 50
+          })
+          const cableMaterial = new THREE.MeshPhongMaterial({
+            color: 0x424242,
+            shininess: 80
+          })
+          const towerMaterial = new THREE.MeshPhongMaterial({
+            color: 0x757575,
+            shininess: 30
+          })
+
+          // 桥面
+          const deckGeometry = new THREE.BoxGeometry(length, 1, width)
+          const deck = new THREE.Mesh(deckGeometry, bridgeMaterial)
+          deck.position.y = 15
+          deck.castShadow = true
+          group.add(deck)
+          
+          // 桥面纹理（路面标线）
+          const roadMarkingGeo = new THREE.BoxGeometry(length * 0.95, 0.1, 0.3)
+          const roadMarkingMat = new THREE.MeshBasicMaterial({ color: 0xffff00 })
+          const roadMarking = new THREE.Mesh(roadMarkingGeo, roadMarkingMat)
+          roadMarking.position.set(0, 15.55, 0)
+          group.add(roadMarking)
+
+          // 桥塔（两侧）
+          const towerHeight = 40
+          const towerPositions = [-length * 0.3, length * 0.3]
+          
+          towerPositions.forEach(posX => {
+            // 主塔
+            const towerGeo = new THREE.BoxGeometry(4, towerHeight, width * 0.8)
+            const tower = new THREE.Mesh(towerGeo, towerMaterial)
+            tower.position.set(posX, towerHeight / 2, 0)
+            tower.castShadow = true
+            group.add(tower)
+            
+            // 塔顶装饰
+            const towerTopGeo = new THREE.ConeGeometry(3, 5, 4)
+            const towerTop = new THREE.Mesh(towerTopGeo, towerMaterial)
+            towerTop.position.set(posX, towerHeight + 2.5, 0)
+            group.add(towerTop)
+
+            // 吊索（从塔顶部到桥面两端）
+            const cableLengths = [-length * 0.45, -length * 0.35, -length * 0.2, -length * 0.1,
+                                  length * 0.1, length * 0.2, length * 0.35, length * 0.45]
+            
+            cableLengths.forEach(cablePos => {
+              const cableGeo = new THREE.CylinderGeometry(0.1, 0.1, 
+                Math.sqrt((towerHeight - 15) ** 2 + (cablePos - posX) ** 2), 4)
+              const cable = new THREE.Mesh(cableGeo, cableMaterial)
+              cable.position.set(cablePos, (towerHeight + 15) / 2, 0)
+              const angle = Math.atan2(cablePos - posX, towerHeight - 15)
+              cable.rotation.z = angle
+              group.add(cable)
+            })
+          })
+
+          // 主缆索（连接两个塔顶）
+          const mainCableGeo = new THREE.CylinderGeometry(0.3, 0.3, length * 0.8, 6)
+          const mainCable = new THREE.Mesh(mainCableGeo, cableMaterial)
+          mainCable.position.set(0, towerHeight - 2, 0)
+          mainCable.rotation.z = Math.PI / 2
+          group.add(mainCable)
+
+          // 桥墩
+          const pierPositions = [-length * 0.4, -length * 0.15, length * 0.15, length * 0.4]
+          pierPositions.forEach(posX => {
+            const pierGeo = new THREE.BoxGeometry(3, 15, width * 0.9)
+            const pier = new THREE.Mesh(pierGeo, towerMaterial)
+            pier.position.set(posX, 7.5, 0)
+            group.add(pier)
+          })
+
+          scene.add(group)
+          modelObjects.push(group)
+          return group
+        }
+
+        // 创建一棵树
+        function createTree(x, z) {
+          const group = new THREE.Group()
+          
+          // 树干
+          const trunkGeometry = new THREE.CylinderGeometry(0.5, 0.7, 3, 6)
+          const trunkMaterial = new THREE.MeshPhongMaterial({ color: 0x6d4c41 })
+          const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial)
+          trunk.position.y = 1.5
+          group.add(trunk)
+          
+          // 树冠
+          const crownGeometry = new THREE.ConeGeometry(2.5, 5, 6)
+          const crownMaterial = new THREE.MeshPhongMaterial({ color: 0x2e7d32 })
+          const crown = new THREE.Mesh(crownGeometry, crownMaterial)
+          crown.position.y = 5
+          group.add(crown)
+          
+          group.position.set(x, 0, z)
+          group.castShadow = true
+          scene.add(group)
+          modelObjects.push(group)
+        }
+
+        // 创建路灯
+        function createStreetLight(x, z) {
+          const group = new THREE.Group()
+          
+          // 灯杆
+          const poleGeo = new THREE.CylinderGeometry(0.1, 0.15, 6, 6)
+          const poleMat = new THREE.MeshPhongMaterial({ color: 0x333333 })
+          const pole = new THREE.Mesh(poleGeo, poleMat)
+          pole.position.y = 3
+          group.add(pole)
+          
+          // 灯头
+          const headGeo = new THREE.BoxGeometry(0.8, 0.3, 0.3)
+          const headMat = new THREE.MeshPhongMaterial({ color: 0x555555 })
+          const head = new THREE.Mesh(headGeo, headMat)
+          head.position.y = 6
+          group.add(head)
+          
+          // 灯泡（发光效果）
+          const bulbGeo = new THREE.SphereGeometry(0.2, 8, 8)
+          const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffeb3b })
+          const bulb = new THREE.Mesh(bulbGeo, bulbMat)
+          bulb.position.set(0.2, 5.8, 0)
+          group.add(bulb)
+          
+          group.position.set(x, 0, z)
+          scene.add(group)
+          modelObjects.push(group)
+        }
+
+        // 创建运动场/操场（足球场 + 环形跑道）
+        function createSportsField(x, z, fieldWidth, fieldHeight) {
+          const group = new THREE.Group()
+          group.position.set(x, 0, z)
+
+          // 1. 外围跑道（椭圆形）
+          const trackOuterRadiusX = fieldWidth / 2
+          const trackOuterRadiusY = fieldHeight / 2
+          const trackWidth = 10 // 跑道宽度
+          const trackInnerRadiusX = trackOuterRadiusX - trackWidth
+          const trackInnerRadiusY = trackOuterRadiusY - trackWidth
+
+          // 跑道外椭圆
+          const outerTrackShape = new THREE.Shape()
+          outerTrackShape.absellipse(0, 0, trackOuterRadiusX, trackOuterRadiusY, 0, Math.PI * 2, false, 0)
+          
+          // 跑道内椭圆（挖空中间）
+          const innerTrackHole = new THREE.Path()
+          innerTrackHole.absellipse(0, 0, trackInnerRadiusX, trackInnerRadiusY, 0, Math.PI * 2, true, 0)
+          outerTrackShape.holes.push(innerTrackHole)
+
+          const trackGeometry = new THREE.ShapeGeometry(outerTrackShape)
+          trackGeometry.rotateX(-Math.PI / 2)
+          const trackMaterial = new THREE.MeshPhongMaterial({ color: 0xc23b22, shininess: 20 }) // 砖红色跑道
+          const track = new THREE.Mesh(trackGeometry, trackMaterial)
+          track.position.y = 0.2
+          group.add(track)
+
+          // 跑道白线
+          const lineCount = 8
+          for (let i = 1; i < lineCount; i++) {
+            const t = i / lineCount
+            const rx = trackOuterRadiusX - trackWidth * t
+            const ry = trackOuterRadiusY - trackWidth * t
+            const curvePoints = []
+            const segments = 64
+            for (let s = 0; s <= segments; s++) {
+              const angle = (s / segments) * Math.PI * 2
+              curvePoints.push(new THREE.Vector3(
+                Math.cos(angle) * rx,
+                0.25,
+                Math.sin(angle) * ry
+              ))
+            }
+            const lineGeometry = new THREE.BufferGeometry().setFromPoints(curvePoints)
+            const lineMaterial = new THREE.LineBasicMaterial({ color: 0xffffff })
+            const line = new THREE.LineLoop(lineGeometry, lineMaterial)
+            group.add(line)
+          }
+
+          // 2. 足球场草坪（椭圆内部矩形区域）
+          const pitchWidth = fieldWidth * 0.55
+          const pitchHeight = fieldHeight * 0.65
+          const pitchGeometry = new THREE.PlaneGeometry(pitchWidth, pitchHeight)
+          pitchGeometry.rotateX(-Math.PI / 2)
+          const pitchMaterial = new THREE.MeshPhongMaterial({ color: 0x4caf50, shininess: 10 })
+          const pitch = new THREE.Mesh(pitchGeometry, pitchMaterial)
+          pitch.position.y = 0.3
+          group.add(pitch)
+
+          // 3. 足球场白色标线
+          const fieldLineMaterial = new THREE.LineBasicMaterial({ color: 0xffffff, linewidth: 2 })
+          
+          // 外围矩形
+          const outerPoints = [
+            new THREE.Vector3(-pitchWidth/2, 0.32, -pitchHeight/2),
+            new THREE.Vector3(pitchWidth/2, 0.32, -pitchHeight/2),
+            new THREE.Vector3(pitchWidth/2, 0.32, pitchHeight/2),
+            new THREE.Vector3(-pitchWidth/2, 0.32, pitchHeight/2)
+          ]
+          const outerLineGeo = new THREE.BufferGeometry().setFromPoints([...outerPoints, outerPoints[0]])
+          const outerLine = new THREE.LineLoop(outerLineGeo, fieldLineMaterial)
+          group.add(outerLine)
+
+          // 中线
+          const centerLinePoints = [
+            new THREE.Vector3(0, 0.32, -pitchHeight/2),
+            new THREE.Vector3(0, 0.32, pitchHeight/2)
+          ]
+          const centerLineGeo = new THREE.BufferGeometry().setFromPoints(centerLinePoints)
+          const centerLine = new THREE.Line(centerLineGeo, fieldLineMaterial)
+          group.add(centerLine)
+
+          // 中圈
+          const centerCirclePoints = []
+          for (let s = 0; s <= 32; s++) {
+            const angle = (s / 32) * Math.PI * 2
+            centerCirclePoints.push(new THREE.Vector3(
+              Math.cos(angle) * 9,
+              0.32,
+              Math.sin(angle) * 9
+            ))
+          }
+          const centerCircleGeo = new THREE.BufferGeometry().setFromPoints(centerCirclePoints)
+          const centerCircle = new THREE.LineLoop(centerCircleGeo, fieldLineMaterial)
+          group.add(centerCircle)
+
+          // 禁区矩形（两端）
+          ;[-1, 1].forEach(side => {
+            const penaltyPoints = [
+              new THREE.Vector3(side * (pitchWidth/2 - 1), 0.32, -pitchHeight * 0.3),
+              new THREE.Vector3(side * pitchWidth/2, 0.32, -pitchHeight * 0.3),
+              new THREE.Vector3(side * pitchWidth/2, 0.32, pitchHeight * 0.3),
+              new THREE.Vector3(side * (pitchWidth/2 - 1), 0.32, pitchHeight * 0.3)
+            ]
+            const penaltyGeo = new THREE.BufferGeometry().setFromPoints([...penaltyPoints, penaltyPoints[0]])
+            const penaltyLine = new THREE.LineLoop(penaltyGeo, fieldLineMaterial)
+            group.add(penaltyLine)
+
+            // 球门区
+            const goalAreaPoints = [
+              new THREE.Vector3(side * (pitchWidth/2 - 0.5), 0.32, -pitchHeight * 0.1),
+              new THREE.Vector3(side * pitchWidth/2, 0.32, -pitchHeight * 0.1),
+              new THREE.Vector3(side * pitchWidth/2, 0.32, pitchHeight * 0.1),
+              new THREE.Vector3(side * (pitchWidth/2 - 0.5), 0.32, pitchHeight * 0.1)
+            ]
+            const goalAreaGeo = new THREE.BufferGeometry().setFromPoints([...goalAreaPoints, goalAreaPoints[0]])
+            const goalAreaLine = new THREE.LineLoop(goalAreaGeo, fieldLineMaterial)
+            group.add(goalAreaLine)
+          })
+
+          // 4. 球门
+          ;[-1, 1].forEach(side => {
+            const goalGroup = new THREE.Group()
+            const goalPostMaterial = new THREE.MeshPhongMaterial({ color: 0xffffff })
+            
+            // 立柱
+            const postGeo = new THREE.CylinderGeometry(0.3, 0.3, 8, 8)
+            const leftPost = new THREE.Mesh(postGeo, goalPostMaterial)
+            leftPost.position.set(side * pitchWidth/2, 4, -pitchHeight * 0.08)
+            goalGroup.add(leftPost)
+            
+            const rightPost = new THREE.Mesh(postGeo, goalPostMaterial)
+            rightPost.position.set(side * pitchWidth/2, 4, pitchHeight * 0.08)
+            goalGroup.add(rightPost)
+            
+            // 横梁
+            const beamGeo = new THREE.CylinderGeometry(0.2, 0.2, pitchHeight * 0.16, 8)
+            beamGeo.rotateX(Math.PI / 2)
+            const beam = new THREE.Mesh(beamGeo, goalPostMaterial)
+            beam.position.set(side * pitchWidth/2, 8, 0)
+            goalGroup.add(beam)
+            
+            group.add(goalGroup)
+          })
+
+          // 5. 四角旗杆
+          const cornerPositions = [
+            [-pitchWidth/2, -pitchHeight/2],
+            [pitchWidth/2, -pitchHeight/2],
+            [pitchWidth/2, pitchHeight/2],
+            [-pitchWidth/2, pitchHeight/2]
+          ]
+          cornerPositions.forEach(([cx, cz]) => {
+            const poleGeo = new THREE.CylinderGeometry(0.05, 0.05, 3, 6)
+            const poleMat = new THREE.MeshPhongMaterial({ color: 0xffffff })
+            const pole = new THREE.Mesh(poleGeo, poleMat)
+            pole.position.set(cx, 1.5, cz)
+            group.add(pole)
+
+            // 小旗帜
+            const flagGeo = new THREE.PlaneGeometry(1.5, 0.8)
+            const flagMat = new THREE.MeshBasicMaterial({ color: 0xf44336, side: THREE.DoubleSide })
+            const flag = new THREE.Mesh(flagGeo, flagMat)
+            flag.position.set(cx + (cx >= 0 ? 0.8 : -0.8), 2.8, cz)
+            group.add(flag)
+          })
+
+          // 6. 周围看台（简单阶梯）
+          const standPositions = [
+            { x: 0, z: -(fieldHeight/2 + 8), rotY: 0, len: fieldWidth },
+            { x: 0, z: (fieldHeight/2 + 8), rotY: Math.PI, len: fieldWidth },
+            { x: -(fieldWidth/2 + 8), z: 0, rotY: Math.PI/2, len: fieldHeight },
+            { x: (fieldWidth/2 + 8), z: 0, rotY: -Math.PI/2, len: fieldHeight }
+          ]
+          
+          standPositions.forEach(sp => {
+            const standGroup = new THREE.Group()
+            const standCount = 5
+            for (let i = 0; i < standCount; i++) {
+              const standHeight = (i + 1) * 2
+              const standDepth = 2
+              const standGeo = new THREE.BoxGeometry(sp.len * 0.9, standHeight, standDepth)
+              const standMat = new THREE.MeshPhongMaterial({ 
+                color: new THREE.Color().setHSL(0, 0, 0.55 + i * 0.05) 
+              })
+              const stand = new THREE.Mesh(standGeo, standMat)
+              stand.position.set(0, standHeight/2, -i * standDepth)
+              standGroup.add(stand)
+            }
+            standGroup.position.set(sp.x, 0, sp.z)
+            standGroup.rotation.y = sp.rotY
+            group.add(standGroup)
+          })
+
+          scene.add(group)
+          modelObjects.push(group)
+          return group
+        }
+
+        // 创建水体
+        function createWaterArea(positions) {
+          if (positions.length < 3) return
+          
+          const geometry = new THREE.BufferGeometry().setFromPoints(positions)
+          const material = new THREE.MeshPhongMaterial({
+            color: 0x2196f3,
+            transparent: true,
+            opacity: 0.6,
+            shininess: 100,
+            specular: 0x88ccff
+          })
+          const water = new THREE.Mesh(geometry, material)
+          water.rotation.x = -Math.PI / 2
+          water.position.y = 0.1
+          scene.add(water)
+          modelObjects.push(water)
+        }
+
+        async function loadSatelliteMap(centerLng, centerLat, zoom, size) {
+          // 使用高德瓦片服务加载卫星图（瓦片服务支持CORS）
+          // 计算瓦片坐标
+          const scale = Math.pow(2, zoom)
+          const x = Math.floor((centerLng + 180) / 360 * scale)
+          const y = Math.floor((1 - Math.log(Math.tan(centerLat * Math.PI / 180) + 1 / Math.cos(centerLat * Math.PI / 180)) / Math.PI) / 2 * scale)
+
+          // 使用高德卫星图瓦片（style=6是卫星图）
+          // 尝试4个瓦片服务器（webst0-3）
+          const tileServers = ['webst0', 'webst1', 'webst2', 'webst3']
+          const randomServer = tileServers[Math.floor(Math.random() * 4)]
+          const tileUrl = `https://${randomServer}.is.autonavi.com/appmaptile?style=6&x=${x}&y=${y}&z=${zoom}`
+
+          console.log('尝试加载卫星图瓦片:', tileUrl)
+
+          try {
+            // 先尝试直接加载瓦片
+            const texture = await loadTextureWithCORS(tileUrl)
+            return texture
+          } catch (err) {
+            console.warn('瓦片加载失败，尝试CORS代理:', err)
+            // 如果失败，使用CORS代理
+            const proxyUrl = `https://corsproxy.io/?${encodeURIComponent(tileUrl)}`
+            return await loadTextureWithCORS(proxyUrl)
+          }
+        }
+
+        function loadTextureWithCORS(url) {
+          return new Promise((resolve, reject) => {
+            const loader = new THREE.TextureLoader()
+            loader.crossOrigin = 'anonymous'
+            loader.load(
+              url,
+              (texture) => {
+                texture.wrapS = THREE.ClampToEdgeWrapping
+                texture.wrapT = THREE.ClampToEdgeWrapping
+                texture.minFilter = THREE.LinearFilter
+                texture.magFilter = THREE.LinearFilter
+                resolve(texture)
+              },
+              undefined,
+              (err) => {
+                reject(err)
+              }
+            )
+          })
+        }
+
+        // ====== 真实地理数据获取（OpenStreetMap Overpass API）======
+        // 获取框选区域内的真实建筑物轮廓、道路、水体、桥梁（带真实坐标和形状）
+        async function fetchOSMData(swLng, swLat, neLng, neLat) {
+          // Overpass bbox 格式: (south, west, north, east)
+          const bbox = `${swLat},${swLng},${neLat},${neLng}`
+
+          const query = `[out:json][timeout:25];
+(
+  way["building"](${bbox});
+  relation["building"](${bbox});
+  way["highway"](${bbox});
+  way["natural"="water"](${bbox});
+  relation["natural"="water"](${bbox});
+  way["waterway"](${bbox});
+);
+out geom;`
+          const postBody = 'data=' + encodeURIComponent(query)
+
+          // 尝试列表：每个条目是 {url, method, headers, body, via}
+          // 先直连，如果不通再用 CORS 代理
+          const directEndpoints = [
+            'https://overpass.kumi.systems/api/interpreter',
+            'https://overpass-api.de/api/interpreter',
+            'https://overpass.openstreetmap.ru/api/interpreter',
+            'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+            'https://overpass.osm.ch/api/interpreter',
+            'https://lz4.overpass-api.de/api/interpreter',
+            'https://z.overpass-api.de/api/interpreter'
+          ]
+          const corsProxies = [
+            'https://api.allorigins.win/post?url=',
+            'https://corsproxy.io/?'
+          ]
+
+          // 构造所有尝试：先直连所有镜像，再代理每个镜像（POST需要代理支持POST，allorigins.win支持POST）
+          const attempts = []
+          directEndpoints.forEach(url => attempts.push({ url, via: 'direct' }))
+          directEndpoints.forEach(url => {
+            corsProxies.forEach(proxy => {
+              // allorigins.win 支持 POST: 把原始 URL 放在 query，POST body 原样发送
+              if (proxy.includes('allorigins.win')) {
+                attempts.push({ url: proxy + encodeURIComponent(url), via: 'proxy-allorigins' })
+              } else {
+                attempts.push({ url: proxy + encodeURIComponent(url + '?' + postBody.replace('&','%26')), via: 'proxy-get', method: 'GET' })
+              }
+            })
+          })
+
+          const result = { buildings: [], roads: [], waters: [], bridges: [] }
+
+          for (const attempt of attempts) {
+            try {
+              console.log('请求 OSM Overpass:', attempt.via, attempt.url.substring(0,80))
+              const controller = new AbortController()
+              // 直连用25秒，代理用35秒
+              const timeoutId = setTimeout(() => controller.abort(), attempt.via === 'direct' ? 25000 : 40000)
+              const method = attempt.method || 'POST'
+              const fetchOpts = {
+                method: method,
+                signal: controller.signal
+              }
+              if (method === 'POST') {
+                fetchOpts.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }
+                fetchOpts.body = postBody
+              }
+              const resp = await fetch(attempt.url, fetchOpts)
+              clearTimeout(timeoutId)
+              if (!resp.ok) {
+                console.warn('OSM Overpass 响应异常:', resp.status, attempt.url.substring(0,80))
+                continue
+              }
+              let json = await resp.json()
+              // allorigins 返回 {contents: "json字符串", ...}，需要解包
+              if (attempt.via === 'proxy-allorigins' && json && typeof json.contents === 'string') {
+                try { json = JSON.parse(json.contents) } catch (_) { /* 可能直接就是结果 */ }
+              }
+              const elements = json.elements || []
+              console.log('Overpass 返回要素数:', elements.length, 'via', attempt.via)
+
+              elements.forEach(el => {
+                // 提取几何坐标点列表
+                let coords = []
+                if (el.type === 'way' && el.geometry) {
+                  coords = el.geometry.map(g => [g.lon, g.lat])
+                } else if (el.type === 'relation' && el.members) {
+                  el.members.forEach(m => {
+                    if (m.geometry && (m.role === 'outer' || !m.role)) {
+                      coords = coords.concat(m.geometry.map(g => [g.lon, g.lat]))
+                    }
+                  })
+                }
+                if (coords.length < 2) return
+
+                const tags = el.tags || {}
+
+                // 按标签分类
+                if (tags.building) {
+                  result.buildings.push({ coords, tags })
+                } else if (tags.highway) {
+                  if (tags.bridge && tags.bridge !== 'no') {
+                    result.bridges.push({ coords, tags })
+                  } else {
+                    result.roads.push({ coords, tags })
+                  }
+                } else if (tags.natural === 'water' || tags.waterway) {
+                  result.waters.push({ coords, tags })
+                }
+              })
+
+              console.log('OSM真实数据统计:', {
+                buildings: result.buildings.length,
+                roads: result.roads.length,
+                waters: result.waters.length,
+                bridges: result.bridges.length
+              })
+              return result
+            } catch (err) {
+              console.warn('Overpass 请求失败:', endpoint, err)
+            }
+          }
+
+          console.warn('所有 Overpass 端点均失败')
+          return result
+        }
+
+        // 程序化生成建筑立面纹理（窗户阵列 + 墙体），避免纯色方块
+        // 缓存已生成的纹理避免重复创建
+        const _buildingTextureCache = {}
+        function createBuildingTexture(styleKey, floors) {
+          const cacheKey = styleKey + '_' + Math.min(floors, 30)
+          if (_buildingTextureCache[cacheKey]) return _buildingTextureCache[cacheKey]
+
+          const canvas = document.createElement('canvas')
+          canvas.width = 256
+          canvas.height = 256
+          const ctx = canvas.getContext('2d')
+
+          // 根据风格选不同的墙体色和窗户色
+          let wallColor, windowColor, frameColor, roofColor
+          if (styleKey === 'glass') {        // 玻璃幕墙（写字楼/商业）
+            wallColor = '#5b7a99'; windowColor = '#2a3f5f'; frameColor = '#3d5775'; roofColor = '#3d4a5c'
+          } else if (styleKey === 'residential') {  // 住宅
+            wallColor = '#d8c4a8'; windowColor = '#3a4a5c'; frameColor = '#8a7a5a'; roofColor = '#6d5a40'
+          } else if (styleKey === 'brick') {  // 砖墙（老建筑/工业）
+            wallColor = '#a8623c'; windowColor = '#2a2a2a'; frameColor = '#5a3018'; roofColor = '#4a2818'
+          } else if (styleKey === 'concrete') {  // 混凝土（学校/医院/政府）
+            wallColor = '#cfd2d6'; windowColor = '#4a5560'; frameColor = '#8a8f95'; roofColor = '#6a6e73'
+          } else {                              // 默认白模
+            wallColor = '#e8e8e8'; windowColor = '#6a7a8a'; frameColor = '#a0a0a0'; roofColor = '#888'
+          }
+
+          // 墙体背景
+          ctx.fillStyle = wallColor
+          ctx.fillRect(0, 0, 256, 256)
+
+          // 窗户阵列：根据楼层数决定行数
+          const rows = Math.max(2, Math.min(floors, 20))
+          const cols = 6
+          const winW = 256 / cols
+          const winH = 256 / rows
+          const pad = Math.min(winW, winH) * 0.18
+
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              // 部分窗户随机亮灯（夜景感）或暗窗
+              const lit = Math.random() > 0.65
+              ctx.fillStyle = lit ? '#ffd66b' : windowColor
+              ctx.fillRect(
+                c * winW + pad,
+                r * winH + pad,
+                winW - pad * 2,
+                winH - pad * 2
+              )
+              // 窗框
+              ctx.strokeStyle = frameColor
+              ctx.lineWidth = 1
+              ctx.strokeRect(
+                c * winW + pad,
+                r * winH + pad,
+                winW - pad * 2,
+                winH - pad * 2
+              )
+            }
+          }
+
+          // 顶部一条屋顶色（标识屋顶层）
+          ctx.fillStyle = roofColor
+          ctx.fillRect(0, 0, 256, Math.max(4, winH * 0.4))
+
+          // 底部一条深色（基座）
+          ctx.fillStyle = 'rgba(0,0,0,0.25)'
+          ctx.fillRect(0, 256 - Math.max(4, winH * 0.4), 256, Math.max(4, winH * 0.4))
+
+          const tex = new THREE.CanvasTexture(canvas)
+          tex.wrapS = THREE.RepeatWrapping
+          tex.wrapT = THREE.RepeatWrapping
+          _buildingTextureCache[cacheKey] = tex
+          return tex
+        }
+
+        // 根据真实建筑物多边形轮廓生成3D建筑（拉伸真实形状 + 纹理）
+        function createBuildingFromPolygon(pts, tags) {
+          if (!pts || pts.length < 3) return
+          try {
+            // 计算多边形面积和周长，太小就跳过
+            let area = 0
+            for (let i = 0; i < pts.length - 1; i++) {
+              area += pts[i].x * pts[i + 1].z - pts[i + 1].x * pts[i].z
+            }
+            area = Math.abs(area) / 2
+            if (area < 1) return
+
+            let perimeter = 0
+            for (let i = 0; i < pts.length - 1; i++) {
+              const dx = pts[i+1].x - pts[i].x, dz = pts[i+1].z - pts[i].z
+              perimeter += Math.sqrt(dx*dx + dz*dz)
+            }
+
+            // 高度：优先 height 标签（米），其次 building:levels（层数×3米），最后默认 6 米
+            let height = 6, floors = 2
+            if (tags && tags.height) {
+              const h = parseFloat(tags.height)
+              if (!isNaN(h) && h > 0) { height = h; floors = Math.max(1, Math.round(h / 3)) }
+            } else if (tags && tags['building:levels']) {
+              const lv = parseInt(tags['building:levels'])
+              if (!isNaN(lv) && lv > 0) { height = lv * 3; floors = lv }
+            }
+            const modelHeight = Math.min(Math.max(height * 0.8, 2), 80)
+
+            // 根据建筑类型选择风格
+            const t = (tags && tags.building) || ''
+            let styleKey = 'concrete'
+            if (t === 'commercial' || t === 'retail' || t === 'office' || height > 24) styleKey = 'glass'
+            else if (t === 'residential' || t === 'apartments') styleKey = 'residential'
+            else if (t === 'industrial' || t === 'warehouse') styleKey = 'brick'
+            else if (t === 'school' || t === 'university' || t === 'hospital' || t === 'government') styleKey = 'concrete'
+
+            // 用真实轮廓构建 Shape
+            const maxPts = Math.min(pts.length, 16)
+            const simplifiedPts = []
+            for (let i = 0; i < maxPts; i++) {
+              simplifiedPts.push(pts[Math.floor(i * pts.length / maxPts)])
+            }
+
+            const shape = new THREE.Shape()
+            shape.moveTo(simplifiedPts[0].x, -simplifiedPts[0].z)
+            for (let i = 1; i < simplifiedPts.length; i++) {
+              shape.lineTo(simplifiedPts[i].x, -simplifiedPts[i].z)
+            }
+            shape.closePath()
+
+            const geometry = new THREE.ExtrudeGeometry(shape, {
+              depth: modelHeight,
+              bevelEnabled: false
+            })
+            geometry.rotateX(-Math.PI / 2)
+
+            // 立面纹理：按周长和高度重复，让窗户密度合理
+            const facadeTex = createBuildingTexture(styleKey, floors)
+            // clone 一份纹理改 repeat（避免共享 repeat 影响其他建筑）
+            const tex = facadeTex.clone()
+            tex.needsUpdate = true
+            tex.repeat.set(Math.max(1, Math.round(perimeter / 12)), Math.max(1, Math.round(modelHeight / 4)))
+            tex.wrapS = THREE.RepeatWrapping
+            tex.wrapT = THREE.RepeatWrapping
+
+            // UV 自动生成（ExtrudeGeometry 默认 UV 不理想，按包围盒归一化）
+            geometry.computeBoundingBox()
+            const bb = geometry.boundingBox
+            const sizeX = bb.max.x - bb.min.x
+            const sizeZ = bb.max.z - bb.min.z
+            const sizeY = bb.max.y - bb.min.y
+            const uv = geometry.attributes.uv
+            const pos = geometry.attributes.position
+            for (let i = 0; i < uv.count; i++) {
+              const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i)
+              // 侧面（外立面）用 x/z 周长方向 + y 高度方向
+              // 顶面/底面用 x/z 平面
+              // 简化：所有面都用周长×高度映射（足够好）
+              const u = ((px - bb.min.x) / Math.max(0.001, sizeX)) * tex.repeat.x
+              const v = ((py - bb.min.y) / Math.max(0.001, sizeY)) * tex.repeat.y
+              uv.setXY(i, u, v)
+            }
+            uv.needsUpdate = true
+
+            // 材质组：立面用纹理，顶面/底面用纯色屋顶
+            const roofColor = styleKey === 'glass' ? 0x3d4a5c :
+                              styleKey === 'residential' ? 0x6d5a40 :
+                              styleKey === 'brick' ? 0x4a2818 : 0x6a6e73
+
+            const facadeMat = new THREE.MeshPhongMaterial({
+              map: tex,
+              shininess: styleKey === 'glass' ? 80 : 10,
+              specular: styleKey === 'glass' ? 0x88aacc : 0x222222
+            })
+            const roofMat = new THREE.MeshPhongMaterial({
+              color: roofColor,
+              shininess: 5
+            })
+
+            // ExtrudeGeometry 的材质组：组0=侧面（立面），组1=顶面+底面
+            const building = new THREE.Mesh(geometry, [facadeMat, roofMat])
+            building.castShadow = true
+            building.receiveShadow = true
+            scene.add(building)
+            modelObjects.push(building)
+
+            // 屋顶细节：高度>10的建筑加一个小电梯井/水箱
+            if (modelHeight > 10 && area > 50) {
+              const cx = (bb.min.x + bb.max.x) / 2
+              const cz = (bb.min.z + bb.max.z) / 2
+              const rooGeo = new THREE.BoxGeometry(
+                Math.min(6, sizeX * 0.25),
+                Math.min(3, modelHeight * 0.12),
+                Math.min(6, sizeZ * 0.25)
+              )
+              const roof = new THREE.Mesh(rooGeo, roofMat)
+              roof.position.set(cx, modelHeight + rooGeo.parameters.height / 2, cz)
+              roof.castShadow = true
+              scene.add(roof)
+              modelObjects.push(roof)
+            }
+          } catch (e) {
+            console.warn('建筑生成失败:', e, '点数:', pts.length)
+          }
+        }
+
+        function getBuildingColor(tags) {
+          const t = tags.building || ''
+          if (t === 'commercial' || t === 'retail') return 0xffb74d
+          if (t === 'residential' || t === 'apartments') return 0xcfd8dc
+          if (t === 'industrial') return 0x9e9e9e
+          if (t === 'school' || t === 'university' || t === 'college') return 0x81c784
+          if (t === 'hospital') return 0x9fa8da
+          if (t === 'warehouse') return 0x795548
+          if (t === 'garage' || t === 'garages') return 0x8d6e63
+          if (t === 'church' || t === 'cathedral') return 0xb0bec5
+          return 0xbdbdbd
+        }
+
+        // 将线段裁剪到场景范围内（返回裁剪后的路径点列表）
+        // 使用 Liang-Barsky 算法裁剪每段线段
+        function clipPathToBounds(pts, boundX, boundZ) {
+          if (!pts || pts.length < 2) return []
+          const clipped = []
+          let firstInside = false
+          for (let i = 0; i < pts.length; i++) {
+            const p = pts[i]
+            const inside = Math.abs(p.x) <= boundX && Math.abs(p.z) <= boundZ
+            if (inside) {
+              if (!firstInside) {
+                clipped.push(p)
+                firstInside = true
+              } else {
+                clipped.push(p)
+              }
+            } else {
+              // 当前点在外面，前一个点在里面：需要计算交点
+              if (clipped.length > 0) {
+                const prev = pts[i - 1]
+                const intersect = computeBoundaryIntersection(prev, p, boundX, boundZ)
+                if (intersect) clipped.push(intersect)
+              }
+              firstInside = false
+            }
+          }
+          // 如果起点在外面但终点在里面
+          if (clipped.length === 0 && pts.length >= 2) {
+            const p0 = pts[0], pN = pts[pts.length - 1]
+            const i0 = Math.abs(p0.x) <= boundX && Math.abs(p0.z) <= boundZ
+            const iN = Math.abs(pN.x) <= boundX && Math.abs(pN.z) <= boundZ
+            if (!i0 && iN) {
+              const intersect = computeBoundaryIntersection(p0, pN, boundX, boundZ)
+              if (intersect) clipped.push(intersect)
+              clipped.push(pN)
+            }
+          }
+          return clipped
+        }
+
+        function computeBoundaryIntersection(p1, p2, boundX, boundZ) {
+          const dx = p2.x - p1.x, dz = p2.z - p1.z
+          let tMin = 0, tMax = 1
+          const p = [-dx, dx, -dz, dz]
+          const q = [p1.x - (-boundX), boundX - p1.x, p1.z - (-boundZ), boundZ - p1.z]
+          for (let i = 0; i < 4; i++) {
+            if (p[i] === 0) {
+              if (q[i] < 0) return null
+            } else {
+              const t = q[i] / p[i]
+              if (p[i] < 0) {
+                if (t > tMax) return null
+                if (t > tMin) tMin = t
+              } else {
+                if (t < tMin) return null
+                if (t < tMax) tMax = t
+              }
+            }
+          }
+          return { x: p1.x + tMin * dx, z: p1.z + tMin * dz }
+        }
+
+        // 根据真实道路线生成3D路面（带裁剪）
+        function createRoadFromLine(pts, tags, sceneWidth, sceneHeight) {
+          if (!pts || pts.length < 2) return
+          // 裁剪到场景边界内（+ 10% 余量）
+          const boundX = sceneWidth * 0.55
+          const boundZ = sceneHeight * 0.55
+          const clippedPts = clipPathToBounds(pts, boundX, boundZ)
+          if (clippedPts.length < 2) return
+
+          let width = 3
+          const hw = tags.highway
+          if (hw === 'motorway' || hw === 'trunk') width = 8
+          else if (hw === 'primary') width = 6
+          else if (hw === 'secondary') width = 5
+          else if (hw === 'tertiary') width = 4
+          else if (hw === 'residential' || hw === 'unclassified') width = 3
+          else width = 2.5
+
+          const material = new THREE.MeshPhongMaterial({ color: 0x333333, shininess: 15 })
+          for (let i = 0; i < clippedPts.length - 1; i++) {
+            const p1 = clippedPts[i], p2 = clippedPts[i + 1]
+            const dx = p2.x - p1.x, dz = p2.z - p1.z
+            const len = Math.sqrt(dx * dx + dz * dz)
+            if (len < 0.5) continue
+            const segGeo = new THREE.BoxGeometry(len, 0.2, width)
+            const seg = new THREE.Mesh(segGeo, material)
+            seg.position.set((p1.x + p2.x) / 2, 0.1, (p1.z + p2.z) / 2)
+            seg.rotation.y = -Math.atan2(dz, dx)
+            seg.receiveShadow = true
+            scene.add(seg)
+            modelObjects.push(seg)
+          }
+        }
+
+        // 根据真实水体轮廓生成水面
+        function createWaterFromPolygon(pts) {
+          if (!pts || pts.length < 3) return
+          try {
+            const shape = new THREE.Shape()
+            shape.moveTo(pts[0].x, -pts[0].z)
+            for (let i = 1; i < pts.length; i++) {
+              shape.lineTo(pts[i].x, -pts[i].z)
+            }
+            shape.closePath()
+            const geometry = new THREE.ShapeGeometry(shape)
+            geometry.rotateX(-Math.PI / 2)
+            const material = new THREE.MeshPhongMaterial({
+              color: 0x2196f3,
+              transparent: true,
+              opacity: 0.7,
+              shininess: 100,
+              specular: 0x88ccff
+            })
+            const water = new THREE.Mesh(geometry, material)
+            water.position.y = 0.15
+            scene.add(water)
+            modelObjects.push(water)
+          } catch (e) {
+            console.warn('水体生成失败:', e)
+          }
+        }
+
+        // 根据真实桥梁线生成3D桥梁（抬高桥面 + 桥墩，带裁剪）
+        function createBridgeFromLine(pts, tags, sceneWidth, sceneHeight) {
+          if (!pts || pts.length < 2) return
+          const boundX = sceneWidth * 0.55
+          const boundZ = sceneHeight * 0.55
+          const clippedPts = clipPathToBounds(pts, boundX, boundZ)
+          if (clippedPts.length < 2) return
+
+          const width = 6
+          const deckHeight = 12
+          const material = new THREE.MeshPhongMaterial({ color: 0x616161, shininess: 30 })
+
+          for (let i = 0; i < clippedPts.length - 1; i++) {
+            const p1 = clippedPts[i], p2 = clippedPts[i + 1]
+            const dx = p2.x - p1.x, dz = p2.z - p1.z
+            const len = Math.sqrt(dx * dx + dz * dz)
+            if (len < 0.5) continue
+            const segGeo = new THREE.BoxGeometry(len, 0.5, width)
+            const seg = new THREE.Mesh(segGeo, material)
+            seg.position.set((p1.x + p2.x) / 2, deckHeight, (p1.z + p2.z) / 2)
+            seg.rotation.y = -Math.atan2(dz, dx)
+            scene.add(seg)
+            modelObjects.push(seg)
+
+            // 桥墩支撑
+            if (i % 3 === 0) {
+              const pierGeo = new THREE.BoxGeometry(2, deckHeight, 2)
+              const pier = new THREE.Mesh(pierGeo, material)
+              pier.position.set(p1.x, deckHeight / 2, p1.z)
+              scene.add(pier)
+              modelObjects.push(pier)
+            }
+          }
+        }
+
+        function getPOIColor(typeCode, name) {
+          if (typeCode.includes('商务') || typeCode.includes('商业')) return 0xffb74d
+          if (typeCode.includes('科教') || name.includes('学校') || name.includes('大学')) return 0x81c784
+          if (typeCode.includes('医疗') || name.includes('医院')) return 0x9fa8da
+          if (typeCode.includes('政府')) return 0x64b5f6
+          if (typeCode.includes('住宿') || name.includes('酒店') || name.includes('宾馆')) return 0xb0bec5
+          if (typeCode.includes('餐饮')) return 0xf06292
+          if (typeCode.includes('生活服务')) return 0xffd54f
+          return 0xbdbdbd
+        }
+
+        function createRoadLine(points) {
+          if (points.length < 2) return
+
+          // 创建道路线
+          const pathPoints = points.map(p => new THREE.Vector3(p.x, 0.3, p.z))
+          const curve = new THREE.CatmullRomCurve3(pathPoints)
+
+          const tubeGeometry = new THREE.TubeGeometry(curve, points.length * 3, 2.5, 4, false)
+          const tubeMaterial = new THREE.MeshPhongMaterial({
+            color: 0x555555,
+            shininess: 5
+          })
+          const tube = new THREE.Mesh(tubeGeometry, tubeMaterial)
+          scene.add(tube)
+          modelObjects.push(tube)
+
+          // 添加道路边缘线
+          const edgePoints = pathPoints.map(p => new THREE.Vector3(p.x, 0.4, p.z))
+          const edgeCurve = new THREE.CatmullRomCurve3(edgePoints)
+          const edgeGeometry = new THREE.TubeGeometry(edgeCurve, points.length * 3, 2.6, 4, false)
+          const edgeMaterial = new THREE.MeshPhongMaterial({
+            color: 0xeeeeee,
+            shininess: 5
+          })
+          const edge = new THREE.Mesh(edgeGeometry, edgeMaterial)
+          scene.add(edge)
+          modelObjects.push(edge)
+        }
+
+        function createWaterPolygon(points) {
+          if (points.length < 3) return
+
+          const shape = new THREE.Shape()
+          shape.moveTo(points[0].x, points[0].z)
+          for (let i = 1; i < points.length; i++) {
+            shape.lineTo(points[i].x, points[i].z)
+          }
+
+          const geometry = new THREE.ShapeGeometry(shape)
+          const material = new THREE.MeshPhongMaterial({
+            color: 0x2196f3,
+            transparent: true,
+            opacity: 0.75,
+            shininess: 100
+          })
+          const mesh = new THREE.Mesh(geometry, material)
+          mesh.position.y = 0.5
+          scene.add(mesh)
+          modelObjects.push(mesh)
+
+          // 添加水波效果
+          const edgeGeometry = new THREE.EdgesGeometry(geometry)
+          const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x1565c0 })
+          const edges = new THREE.LineSegments(edgeGeometry, edgeMaterial)
+          edges.position.y = 0.52
+          scene.add(edges)
+          modelObjects.push(edges)
+        }
+
+        function createGrass(x, z, size) {
+          const geometry = new THREE.CircleGeometry(size / 2, 32)
+          geometry.rotateX(-Math.PI / 2)
+          const material = new THREE.MeshPhongMaterial({
+            color: 0x4caf50,
+            transparent: true,
+            opacity: 0.6,
+            shininess: 5
+          })
+          const mesh = new THREE.Mesh(geometry, material)
+          mesh.position.set(x, 0.2, z)
+          scene.add(mesh)
+          modelObjects.push(mesh)
+
+          // 添加一些树木
+          for (let i = 0; i < 3; i++) {
+            const offsetX = (Math.random() - 0.5) * size * 0.6
+            const offsetZ = (Math.random() - 0.5) * size * 0.6
+            createTree(x + offsetX, z + offsetZ)
+          }
+        }
+
+        function createTree(x, z) {
+          // 树干
+          const trunkGeo = new THREE.CylinderGeometry(0.8, 1.2, 5, 8)
+          const trunkMat = new THREE.MeshPhongMaterial({ color: 0x5d4037 })
+          const trunk = new THREE.Mesh(trunkGeo, trunkMat)
+          trunk.position.set(x, 2.5, z)
+          scene.add(trunk)
+          modelObjects.push(trunk)
+
+          // 树冠
+          const leavesGeo = new THREE.SphereGeometry(3.5, 8, 8)
+          const leavesMat = new THREE.MeshPhongMaterial({
+            color: 0x388e3c,
+            shininess: 5
+          })
+          const leaves = new THREE.Mesh(leavesGeo, leavesMat)
+          leaves.position.set(x, 6.5, z)
+          scene.add(leaves)
+          modelObjects.push(leaves)
+        }
+
+        function createTerrain(width, depth) {
+          const geometry = new THREE.PlaneGeometry(width, depth, 50, 50)
+          geometry.rotateX(-Math.PI / 2)
+
+          const vertices = geometry.attributes.position.array
+          for (let i = 0; i < vertices.length; i += 3) {
+            vertices[i + 1] = Math.sin(vertices[i] * 0.05) * 0.5 + Math.cos(vertices[i + 2] * 0.05) * 0.5
+          }
+          geometry.computeVertexNormals()
+
+          const material = new THREE.MeshPhongMaterial({
+            color: 0x3d5c3d,
+            shininess: 5,
+            flatShading: true
+          })
+          const mesh = new THREE.Mesh(geometry, material)
+          mesh.receiveShadow = true
+          scene.add(mesh)
+          modelObjects.push(mesh)
+        }
+
+        function createGrid(width, depth) {
+          const gridHelper = new THREE.GridHelper(Math.max(width, depth) * 1.5, 30, 0x409eff, 0x1a3a5a)
+          gridHelper.position.y = 0.1
+          scene.add(gridHelper)
+          modelObjects.push(gridHelper)
+        }
+
+        function addLighting() {
+          const ambientLight = new THREE.AmbientLight(0xffffff, 0.4)
+          scene.add(ambientLight)
+          modelObjects.push(ambientLight)
+
+          const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8)
+          directionalLight.position.set(100, 200, 100)
+          directionalLight.castShadow = true
+          directionalLight.shadow.mapSize.width = 2048
+          directionalLight.shadow.mapSize.height = 2048
+          directionalLight.shadow.camera.near = 0.5
+          directionalLight.shadow.camera.far = 500
+          directionalLight.shadow.camera.left = -200
+          directionalLight.shadow.camera.right = 200
+          directionalLight.shadow.camera.top = 200
+          directionalLight.shadow.camera.bottom = -200
+          scene.add(directionalLight)
+          modelObjects.push(directionalLight)
+
+          const hemiLight = new THREE.HemisphereLight(0x87ceeb, 0x3d5c3d, 0.3)
+          scene.add(hemiLight)
+          modelObjects.push(hemiLight)
+        }
+
+        function createBuilding(x, z, width, depth, height, color) {
+          const geometry = new THREE.BoxGeometry(width, height, depth)
+          const material = new THREE.MeshPhongMaterial({
+            color: color,
+            shininess: 30,
+            transparent: true,
+            opacity: 0.9
+          })
+          const mesh = new THREE.Mesh(geometry, material)
+          mesh.position.set(x, height / 2 + 1, z)
+          mesh.castShadow = true
+          mesh.receiveShadow = true
+          scene.add(mesh)
+          modelObjects.push(mesh)
+
+          // 窗户效果
+          const windowGeometry = new THREE.PlaneGeometry(width * 0.8, height * 0.8)
+          const windowMaterial = new THREE.MeshPhongMaterial({
+            color: 0x87ceeb,
+            shininess: 100,
+            transparent: true,
+            opacity: 0.3
+          })
+          const windowMesh = new THREE.Mesh(windowGeometry, windowMaterial)
+          windowMesh.position.set(x, height / 2 + 1, z + depth / 2 + 0.01)
+          scene.add(windowMesh)
+          modelObjects.push(windowMesh)
+        }
+
+        function createWaterBody(x, z, width, depth) {
+          const geometry = new THREE.BoxGeometry(width, 0.5, depth)
+          const material = new THREE.MeshPhongMaterial({
+            color: 0x1976d2,
+            shininess: 100,
+            transparent: true,
+            opacity: 0.7
+          })
+          const mesh = new THREE.Mesh(geometry, material)
+          mesh.position.set(x, 1, z)
+          scene.add(mesh)
+          modelObjects.push(mesh)
+        }
+
+        function createRiver(points, width) {
+          if (points.length < 2) return
+          const shape = new THREE.Shape()
+          shape.moveTo(points[0].x, 1.2)
+          for (let i = 1; i < points.length; i++) {
+            shape.lineTo(points[i].x, 1.2)
+          }
+          const geometry = new THREE.BufferGeometry().setFromPoints(
+            points.map(p => new THREE.Vector3(p.x, 1.2, p.z))
+          )
+          const material = new THREE.LineBasicMaterial({ color: 0x2196f3, linewidth: width })
+          const line = new THREE.Line(geometry, material)
+          scene.add(line)
+          modelObjects.push(line)
+
+          // 河道面
+          const riverGeometry = new THREE.PlaneGeometry(width * 1.5, 5)
+          const riverMaterial = new THREE.MeshPhongMaterial({
+            color: 0x29b6f6,
+            transparent: true,
+            opacity: 0.8
+          })
+          points.forEach(p => {
+            const riverMesh = new THREE.Mesh(riverGeometry, riverMaterial)
+            riverMesh.rotation.x = -Math.PI / 2
+            riverMesh.position.set(p.x, 1.1, p.z)
+            scene.add(riverMesh)
+            modelObjects.push(riverMesh)
+          })
+        }
+
+        function createBridge(x, z, length) {
+          // 桥身
+          const geometry = new THREE.BoxGeometry(length / 10, 3, 12)
+          const material = new THREE.MeshPhongMaterial({ color: 0x8d6e63, shininess: 10 })
+          const mesh = new THREE.Mesh(geometry, material)
+          mesh.position.set(x, 5, z)
+          mesh.castShadow = true
+          scene.add(mesh)
+          modelObjects.push(mesh)
+
+          // 桥塔
+          for (let i = -1; i <= 1; i += 2) {
+            const towerGeo = new THREE.CylinderGeometry(1, 1, 15, 8)
+            const towerMesh = new THREE.Mesh(towerGeo, material)
+            towerMesh.position.set(x + i * length / 25, 10, z)
+            scene.add(towerMesh)
+            modelObjects.push(towerMesh)
+          }
+
+          // 桥面
+          const deckGeo = new THREE.BoxGeometry(length / 10, 0.5, 14)
+          const deckMaterial = new THREE.MeshPhongMaterial({ color: 0x616161 })
+          const deck = new THREE.Mesh(deckGeo, deckMaterial)
+          deck.position.set(x, 6.75, z)
+          scene.add(deck)
+          modelObjects.push(deck)
+        }
+
+        function createBasinArea(x, z, width, depth) {
+          const geometry = new THREE.BoxGeometry(width, 0.3, depth)
+          const material = new THREE.MeshPhongMaterial({
+            color: 0x00897b,
+            transparent: true,
+            opacity: 0.5
+          })
+          const mesh = new THREE.Mesh(geometry, material)
+          mesh.position.set(x, 1.3, z)
+          scene.add(mesh)
+          modelObjects.push(mesh)
+        }
+
+        function closeModelViewer() {
+          modelViewerOpen.value = false
+          if (animationId) cancelAnimationFrame(animationId)
+          if (renderer) {
+            renderer.dispose()
+            if (modelCanvasContainer.value && renderer.domElement) {
+              modelCanvasContainer.value.removeChild(renderer.domElement)
+            }
+          }
+          modelObjects.forEach(obj => {
+            if (obj.geometry) obj.geometry.dispose()
+            if (obj.material) {
+              if (Array.isArray(obj.material)) {
+                obj.material.forEach(m => m.dispose())
+              } else {
+                obj.material.dispose()
+              }
+            }
+          })
+          modelObjects = []
+          scene = null
+          camera = null
+          renderer = null
+        }
+
+        function setModelView(mode) {
+          currentViewMode = mode
+          if (mode === 'top') {
+            orbitControls.rotation.x = Math.PI / 2 - 0.1
+            orbitControls.rotation.y = 0
+            orbitControls.zoom = 1.5
+          } else {
+            orbitControls.rotation.x = 0.5
+            orbitControls.rotation.y = 0
+            orbitControls.zoom = 1
+          }
+          updateCamera3D()
+        }
+
+        function toggleWireframe() {
+          isWireframe = !isWireframe
+          modelObjects.forEach(obj => {
+            if (obj.material && 'wireframe' in obj.material) {
+              obj.material.wireframe = isWireframe
+            }
+          })
+        }
+
+        function exportModel() {
+          alert('✅ 模型导出功能：\n\n当前模型信息：\n- 区域面积：' + modelInfo.value.area + ' km²\n- 建筑数量：' + modelInfo.value.buildingCount + ' 栋\n- 桥梁数量：' + modelInfo.value.bridgeCount + ' 座\n\n（实际导出功能需对接后端服务）')
+        }
+
+        // ============ 初始化地图 ============
+        onMounted(() => {
+          try {
+            if (typeof AMap === 'undefined') {
+              throw new Error('高德地图JS API加载失败，请检查网络连接')
+            }
+            map = new AMap.Map(mapEl.value, {
+              center: DEFAULT_VIEW.center,
+              zoom: DEFAULT_VIEW.zoom,
+              pitch: DEFAULT_VIEW.pitch,
+              rotation: DEFAULT_VIEW.rotation,
+              viewMode: '3D',
+              showLabel: true,
+              resizeEnable: true,
+              mapStyle: 'amap://styles/normal',
+              zooms: [3, 20],
+              features: ['bg', 'road', 'building', 'point'],
+              dragEnable: true,
+              zoomEnable: true,
+              rotateEnable: true
+            })
+            setupControls()
+            setLayer(currentLayer.value)
+            renderElements()
+            renderRegions(SAMPLE_REGIONS)
+            bindMapClick()
+            initSearch()
+            startRealtimeSimulation()
+            loading.value = false
+          } catch (err) {
+            console.error('地图初始化失败:', err)
+            error.value = err
+            loading.value = false
+          }
+        })
+
+        function setupControls() {
+          map.addControl(new AMap.Scale({ position: 'LB' }))
+          map.addControl(new AMap.ControlBar({
+            position: { right: '20px', top: '20px' },
+            showControlButton: true, showZoomBar: true
+          }))
+          // 鼠标中键/右键旋转
+          let isRotating = false, lastX = 0, lastY = 0
+          mapEl.value.addEventListener('mousedown', (e) => {
+            if (e.button === 1 || e.button === 2) {
+              isRotating = true; lastX = e.clientX; lastY = e.clientY; e.preventDefault()
+            }
+          })
+          document.addEventListener('mousemove', (e) => {
+            if (!isRotating) return
+            const dx = e.clientX - lastX, dy = e.clientY - lastY
+            lastX = e.clientX; lastY = e.clientY
+            map.setRotation(map.getRotation() + dx * 0.5)
+            map.setPitch(Math.max(0, Math.min(80, map.getPitch() - dy * 0.3)))
+          })
+          document.addEventListener('mouseup', () => { isRotating = false })
+          // 禁用右键菜单
+          mapEl.value.addEventListener('contextmenu', (e) => e.preventDefault())
+        }
+
+        function setLayer(type) {
+          currentLayers.forEach((l) => { try { map.remove(l) } catch(e) {} })
+          currentLayers = []
+          let layers = []
+          if (type === 'satellite') {
+            map.setPitch(45)
+            layers.push(new AMap.TileLayer.Satellite())
+            layers.push(new AMap.TileLayer.RoadNet())
+          } else if (type === 'hybrid') {
+            map.setPitch(45)
+            layers.push(new AMap.TileLayer.Satellite())
+            layers.push(new AMap.TileLayer.RoadNet())
+          } else {
+            map.setPitch(45)
+            layers.push(new AMap.TileLayer())
+          }
+          layers.forEach((l) => { map.add(l); currentLayers.push(l) })
+        }
+
+        function changeLayer(type) {
+          currentLayer.value = type
+          setLayer(type)
+        }
+
+        function toggleDraw(mode) {
+          drawMode.value = mode
+          if (!mode) {
+            if (mouseTool) { mouseTool.close() }
+            return
+          }
+          if (!mouseTool) {
+            mouseTool = new AMap.MouseTool(map)
+            mouseTool.on('draw', onDrawComplete)
+          }
+          if (mode === 'polygon') mouseTool.polygon({ strokeColor: '#409eff', fillColor: '#409eff', fillOpacity: 0.2 })
+          else if (mode === 'circle') mouseTool.circle({ strokeColor: '#409eff', fillColor: '#409eff', fillOpacity: 0.2 })
+          else if (mode === 'polyline') mouseTool.polyline({ strokeColor: '#26a69a', strokeWeight: 4 })
+        }
+
+        function onDrawComplete(overlay) {
+          const type = overlay.CLASS_NAME
+          if (type.includes('Polygon')) {
+            const path = overlay.getPath()
+            drawnRegions.push({
+              id: 'region-' + Date.now(),
+              name: '自定义区域 ' + (drawnRegions.length + 1),
+              path: path.getLngLats ? path.getLngLats() : path,
+              color: '#ff9800',
+              info: { '面积': '自定义' }
+            })
+          }
+          overlay.setMap(map)
+          drawnOverlays.push(overlay)
+          drawMode.value = null
+        }
+
+        function handleLocate() {
+          const geolocation = new AMap.Geolocation({
+            enableHighAccuracy: true,
+            timeout: 10000,
+            position: 'RB'
+          })
+          map.addControl(geolocation)
+          geolocation.getCurrentPosition((status, result) => {
+            if (status === 'complete') {
+              map.setZoomAndCenter(15, [result.position.lng, result.position.lat])
+            } else {
+              alert('定位失败：' + result.message)
+            }
+          })
+        }
+
+        function resetView() {
+          map.setZoomAndCenter(DEFAULT_VIEW.zoom, DEFAULT_VIEW.center)
+          map.setPitch(DEFAULT_VIEW.pitch)
+          map.setRotation(DEFAULT_VIEW.rotation)
+        }
+
+        function focusElement(item) {
+          if (item.position) {
+            map.setZoomAndCenter(15, item.position)
+            showInfoWindow(item, item.position)
+          } else if (item.path && item.path.length) {
+            const bounds = new AMap.Bounds(
+              [Math.min(...item.path.map(p => p[0])), Math.min(...item.path.map(p => p[1]))],
+              [Math.max(...item.path.map(p => p[0])), Math.max(...item.path.map(p => p[1]))]
+            )
+            map.setBounds(bounds)
+            showInfoWindow(item, item.path[0])
+          }
+        }
+
+        function clearAll() {
+          drawnOverlays.forEach(o => { try { map.remove(o) } catch(e) {} })
+          drawnOverlays = []
+          drawnRegions.splice(0)
+          if (mouseTool) mouseTool.close()
+          drawMode.value = null
+          if (infoWindow) infoWindow.close()
+        }
+
+        function renderElements() {
+          elements.value.forEach((el) => {
+            const cfg = typeConfig(el.type)
+            if (el.position) {
+              const marker = new AMap.Marker({
+                position: el.position,
+                content: '<div class="amap-marker-custom">' + cfg.icon + '</div>',
+                offset: new AMap.Pixel(-14, -14),
+                label: { content: '<span class="amap-marker-label-text">' + el.name + '</span>', direction: 'top', offset: new AMap.Pixel(0, -4) }
+              })
+              marker.setExtData(el)
+              marker.on('click', () => showInfoWindow(el, el.position))
+              map.add(marker)
+              markers.push(marker)
+            } else if (el.path) {
+              const polyline = new AMap.Polyline({
+                path: el.path, strokeColor: cfg.color, strokeWeight: 4, strokeOpacity: 0.8
+              })
+              polyline.setExtData(el)
+              polyline.on('click', () => showInfoWindow(el, el.path[Math.floor(el.path.length/2)]))
+              map.add(polyline)
+              polylines.push(polyline)
+            }
+          })
+        }
+
+        function renderRegions(regions) {
+          regions.forEach((region) => {
+            const polygon = new AMap.Polygon({
+              path: region.path, strokeColor: region.color, strokeWeight: 2,
+              strokeOpacity: 0.8, fillColor: region.color, fillOpacity: 0.2, cursor: 'pointer'
+            })
+            polygon.setExtData(region)
+            polygon.on('click', () => showInfoWindow(region, region.path[0]))
+            map.add(polygon)
+            polygons.push(polygon)
+          })
+        }
+
+        function showInfoWindow(data, position) {
+          const content = '<div class="info-window">' +
+            '<div class="iw-title">' + data.name + '</div>' +
+            Object.entries(data.info || {}).map(([k,v]) =>
+              '<div class="iw-row"><span>' + k + '</span><b>' + v + '</b></div>'
+            ).join('') +
+          '</div>'
+          if (infoWindow) infoWindow.close()
+          infoWindow = new AMap.InfoWindow({ content, offset: new AMap.Pixel(0, -10) })
+          infoWindow.open(map, position)
+        }
+
+        function bindMapClick() {
+          map.on('click', () => {
+            if (infoWindow) infoWindow.close()
+            if (searchFocused.value) {
+              searchFocused.value = false
+            }
+          })
+        }
+
+        // ============ 搜索功能 ============
+        function initSearch() {
+          autoComplete = new AMap.AutoComplete({ city: '全国' })
+          placeSearch = new AMap.PlaceSearch({ map: map })
+        }
+
+        function onSearchInput() {
+          searchFocused.value = true
+          if (searchTimer) clearTimeout(searchTimer)
+          if (!searchKeyword.value) {
+            searchResults.value = []
+            return
+          }
+          searchTimer = setTimeout(() => {
+            searchLoading.value = true
+            autoComplete.search(searchKeyword.value, (status, result) => {
+              searchLoading.value = false
+              if (status === 'complete' && result.tips) {
+                searchResults.value = result.tips.filter(t => t.location && t.location.lng)
+              } else {
+                searchResults.value = []
+              }
+            })
+          }, 300)
+        }
+
+        function onSearchEnter() {
+          if (searchResults.value.length > 0) {
+            onSelectPoi(searchResults.value[0])
+          }
+        }
+
+        function onSelectPoi(poi) {
+          if (!poi.location) return
+          const lnglat = [poi.location.lng, poi.location.lat]
+          map.setZoomAndCenter(15, lnglat)
+          if (searchMarker) map.remove(searchMarker)
+          searchMarker = new AMap.Marker({
+            position: lnglat,
+            content: '<div class="amap-marker-custom">📍</div>',
+            offset: new AMap.Pixel(-14, -14)
+          })
+          map.add(searchMarker)
+          showInfoWindow({ name: poi.name, info: { '地址': poi.address || '未知', '类型': poi.type || '-' } }, lnglat)
+          searchKeyword.value = poi.name
+          searchResults.value = []
+          searchFocused.value = false
+        }
+
+        function clearSearch() {
+          searchKeyword.value = ''
+          searchResults.value = []
+          searchLoading.value = false
+          if (searchMarker) { try { map.remove(searchMarker) } catch(e) {} searchMarker = null }
+          if (infoWindow) infoWindow.close()
+        }
+
+        // ============ 实时数据模拟 ============
+        function startRealtimeSimulation() {
+          timer = setInterval(() => {
+            realtimeData.value = realtimeData.value.map((d) => {
+              if (!d.unit) return d
+              const base = parseFloat(d.value)
+              const delta = (Math.random() - 0.5) * 0.4
+              return { ...d, value: (base + delta).toFixed(1) }
+            })
+          }, 3000)
+        }
+
+        return {
+          mapEl, loading, error, errorMsg, currentLayer, drawMode, drawTipText,
+          elements, allRegions, realtimeData, layerTypes, typeConfig, getTypeName,
+          changeLayer, toggleDraw, handleLocate, resetView, focusElement, clearAll,
+          searchKeyword, searchResults, searchFocused, searchLoading, searchInputEl,
+          onSearchInput, onSearchEnter, onSelectPoi, clearSearch,
+          // 框选和3D模型相关
+          selectMode, selectPoints, selectedArea, modelViewerOpen, modelGenerating, modelCanvasContainer, modelInfo,
+          toggleSelectMode, cancelSelect, finishSelect, generate3DModel, closeModelViewer,
+          setModelView, toggleWireframe, exportModel,
+          // GLB 导入相关
+          glbFileInput, triggerImportGLB, importGLBFile, goToShapezo
+        }
+      }
+    }).mount('#app')
+  </script>
+</body>
+</html>
